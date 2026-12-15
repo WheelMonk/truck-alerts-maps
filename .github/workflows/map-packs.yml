@@ -1,0 +1,178 @@
+name: Map packs
+
+# Builds offline map packs, one per state, and publishes each to a GitHub release with a
+# fixed tag (pack-<state>) so the app always finds the newest one at the same address:
+#   https://github.com/<repo>/releases/download/pack-<state>/<state>.json   (manifest, uploaded last)
+# Files in each pack (GitHub limits a release file to 2 GB, so big files are split into parts):
+#   map.pmtiles         - basemap from the Protomaps daily build (OpenStreetMap data, ODbL)
+#   valhalla_tiles.tar  - routing graph for on-device Valhalla (same version as valhalla-mobile)
+#   assets.zip          - fonts and map icons (Protomaps basemaps-assets) plus pack.json
+# The list of states is states.json.
+# Run it from the Actions tab: Map packs -> Run workflow, with "all" or a list like "virginia,north-carolina".
+
+on:
+  workflow_dispatch:
+    inputs:
+      states:
+        description: "States to build: all, or slugs separated by commas (e.g. virginia,north-carolina)"
+        default: virginia
+      maxzoom:
+        description: "Highest map zoom (each level roughly doubles the size; big states drop a level automatically)"
+        default: "15"
+  # Also runs when this file changes on a branch, so the pipeline is tested before it reaches main.
+  push:
+    branches-ignore: [main]
+    paths: [".github/workflows/map-packs.yml", "states.json"]
+
+permissions:
+  contents: write
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: pick
+        env:
+          WANT: ${{ inputs.states || 'virginia' }}
+        run: |
+          if [ "$WANT" = all ]; then
+            M=$(jq -c '[.states[]]' states.json)
+          else
+            M=$(jq -c --arg w "$WANT" '($w | gsub(" "; "") | split(",")) as $s | [.states[] | select(.slug as $x | $s | index($x))]' states.json)
+          fi
+          test "$(echo "$M" | jq length)" -gt 0 || { echo "No states matched '$WANT'"; exit 1; }
+          echo "matrix={\"state\":$M}" >> "$GITHUB_OUTPUT"
+          echo "$M" | jq -r '.[].name'
+
+  build:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REGION: ${{ matrix.state.slug }}
+      NAME: ${{ matrix.state.name }}
+      GEOFABRIK: ${{ matrix.state.geofabrik }}
+      BBOX_OVERRIDE: ${{ matrix.state.bbox }}
+      MAXZOOM: ${{ inputs.maxzoom || '15' }}
+      # 1900 MiB: safely under GitHub's 2 GiB limit per release file.
+      PART_BYTES: "1992294400"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL && df -h /
+
+      - name: Tools
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool >/dev/null
+          gh release download -R protomaps/go-pmtiles -p '*Linux_x86_64.tar.gz' -D /tmp/pmt
+          tar -xzf /tmp/pmt/*.tar.gz -C /tmp/pmt
+          sudo install /tmp/pmt/pmtiles /usr/local/bin/pmtiles
+
+      - name: Download OpenStreetMap extract
+        run: |
+          mkdir -p work pack out
+          curl -sfL --retry 3 "https://download.geofabrik.de/$GEOFABRIK-latest.osm.pbf" -o work/region.osm.pbf
+          ls -lh work/region.osm.pbf
+          if [ -n "$BBOX_OVERRIDE" ]; then BBOX="$BBOX_OVERRIDE"; else
+            BBOX=$(osmium fileinfo -g header.boxes work/region.osm.pbf | head -1 | tr -d '() ')
+            test -n "$BBOX" || BBOX=$(osmium fileinfo -e -g data.bbox work/region.osm.pbf | tr -d '() ')
+          fi
+          echo "Bounding box: $BBOX"
+          echo "BBOX=$BBOX" >> "$GITHUB_ENV"
+
+      - name: Basemap extract
+        run: |
+          for i in 0 1 2 3 4 5 6 7 8; do
+            d=$(date -u -d "-$i day" +%Y%m%d)
+            if curl -sfI "https://build.protomaps.com/$d.pmtiles" >/dev/null; then BUILD=$d; break; fi
+          done
+          test -n "$BUILD" || { echo "No Protomaps build found in the last week"; exit 1; }
+          echo "Using Protomaps build $BUILD"
+          echo "BUILD=$BUILD" >> "$GITHUB_ENV"
+          Z=$MAXZOOM
+          while :; do
+            pmtiles extract "https://build.protomaps.com/$BUILD.pmtiles" pack/map.pmtiles --bbox="$BBOX" --maxzoom="$Z"
+            SIZE=$(stat -c %s pack/map.pmtiles)
+            echo "Zoom $Z: $((SIZE >> 20)) MB"
+            # Keep phone downloads reasonable: drop a zoom level if the map is over ~1.9 GB.
+            # The map still zooms in further; it just stretches the last level.
+            if [ "$SIZE" -le "$PART_BYTES" ] || [ "$Z" -le 13 ]; then break; fi
+            Z=$((Z - 1)); rm pack/map.pmtiles
+          done
+          echo "ZOOM=$Z" >> "$GITHUB_ENV"
+
+      - name: Routing tiles (Valhalla 3.9.2)
+        run: |
+          mkdir -p work/valhalla_tiles
+          docker run --rm --user 0 -v "$PWD/work:/data" ghcr.io/valhalla/valhalla:3.9.2 bash -ec '
+            valhalla_build_config --mjolnir-tile-dir /data/valhalla_tiles --mjolnir-tile-extract /data/valhalla_tiles.tar \
+              --mjolnir-timezone /data/valhalla_tiles/timezones.sqlite --mjolnir-admin /data/valhalla_tiles/admins.sqlite > /data/valhalla.json
+            valhalla_build_timezones > /data/valhalla_tiles/timezones.sqlite
+            valhalla_build_admins -c /data/valhalla.json /data/region.osm.pbf
+            valhalla_build_tiles -c /data/valhalla.json /data/region.osm.pbf
+            valhalla_build_extract -c /data/valhalla.json -v
+          '
+          sudo mv work/valhalla_tiles.tar pack/
+          sudo rm -rf work/valhalla_tiles work/region.osm.pbf
+          ls -lh pack/valhalla_tiles.tar
+
+      - name: Package
+        run: |
+          BUILT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          cat > /tmp/pack.json <<JSON
+          {"format": 2, "region": "$REGION", "name": "$NAME", "bbox": [$BBOX], "maxzoom": $ZOOM,
+           "basemap_build": "$BUILD", "valhalla": "3.9.2", "built": "$BUILT",
+           "attribution": "Map data © OpenStreetMap contributors (ODbL). Basemap: Protomaps. Fonts: Noto Sans (OFL)."}
+          JSON
+
+          curl -sfL https://github.com/protomaps/basemaps-assets/archive/refs/heads/main.zip -o /tmp/assets.zip
+          unzip -q /tmp/assets.zip -d /tmp/assets
+          mkdir -p /tmp/a/fonts /tmp/a/sprites
+          for f in "Noto Sans Regular" "Noto Sans Medium" "Noto Sans Italic"; do cp -r "/tmp/assets/basemaps-assets-main/fonts/$f" /tmp/a/fonts/; done
+          cp /tmp/assets/basemaps-assets-main/fonts/OFL.txt /tmp/a/fonts/ || true
+          cp -r /tmp/assets/basemaps-assets-main/sprites/v4 /tmp/a/sprites/
+          cp /tmp/pack.json /tmp/a/pack.json
+          (cd /tmp/a && zip -q -r "$GITHUB_WORKSPACE/pack/assets.zip" .)
+
+          # Split anything over the part size, and describe it all in the manifest.
+          FILES='[]'
+          for f in map.pmtiles valhalla_tiles.tar assets.zip; do
+            SIZE=$(stat -c %s "pack/$f"); SHA=$(sha256sum "pack/$f" | cut -d' ' -f1)
+            BASE="$REGION-${f//_/-}"
+            if [ "$SIZE" -gt "$PART_BYTES" ]; then
+              split -b "$PART_BYTES" -d -a 2 "pack/$f" "out/$BASE.part"
+              rm "pack/$f"
+            else
+              mv "pack/$f" "out/$BASE"
+            fi
+            PARTS=$(cd out && ls -1 "$BASE"* | jq -R . | jq -sc .)
+            UNZIP=$([ "$f" = assets.zip ] && echo true || echo false)
+            FILES=$(echo "$FILES" | jq -c --arg p "$f" --argjson s "$SIZE" --arg h "$SHA" --argjson parts "$PARTS" --argjson u "$UNZIP" \
+              '. + [{path: $p, size: $s, sha256: $h, parts: $parts, unzip: $u}]')
+          done
+          jq --argjson files "$FILES" '. + {files: $files, bytes: ($files | map(.size) | add)}' /tmp/pack.json > "out/$REGION.json"
+          cat "out/$REGION.json"
+          ls -lh out
+
+      - name: Publish release
+        run: |
+          TAG="pack-$REGION"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Map: $NAME" \
+            --notes "Offline map and routing for $NAME. The app downloads this by itself (Settings → Map states). Map data © OpenStreetMap contributors (ODbL). Basemap: Protomaps."
+          # Data files first, manifest last, so a phone never sees a manifest whose files aren't there yet.
+          for f in out/*; do [ "$f" = "out/$REGION.json" ] || gh release upload "$TAG" "$f" --clobber; done
+          gh release upload "$TAG" "out/$REGION.json" --clobber
+          # Remove parts left over from an older build that was split differently.
+          KEEP=$(jq -r '.files[].parts[]' "out/$REGION.json"; echo "$REGION.json")
+          gh release view "$TAG" --json assets -q '.assets[].name' | while read -r a; do
+            echo "$KEEP" | grep -qxF "$a" || gh release delete-asset "$TAG" "$a" -y
+          done
