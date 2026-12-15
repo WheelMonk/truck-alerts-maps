@@ -80,7 +80,7 @@ jobs:
       - name: Download OpenStreetMap extract
         run: |
           mkdir -p work pack out
-          curl -sfL --retry 3 "https://download.geofabrik.de/$GEOFABRIK-latest.osm.pbf" -o work/region.osm.pbf
+          curl -sfL --retry 6 --retry-delay 30 --retry-all-errors "https://download.geofabrik.de/$GEOFABRIK-latest.osm.pbf" -o work/region.osm.pbf
           ls -lh work/region.osm.pbf
           if [ -n "$BBOX_OVERRIDE" ]; then BBOX="$BBOX_OVERRIDE"; else
             BBOX=$(osmium fileinfo -g header.boxes work/region.osm.pbf | head -1 | tr -d '() ')
@@ -134,7 +134,7 @@ jobs:
            "attribution": "Map data © OpenStreetMap contributors (ODbL). Basemap: Protomaps. Fonts: Noto Sans (OFL)."}
           JSON
 
-          curl -sfL https://github.com/protomaps/basemaps-assets/archive/refs/heads/main.zip -o /tmp/assets.zip
+          curl -sfL --retry 5 --retry-all-errors https://github.com/protomaps/basemaps-assets/archive/refs/heads/main.zip -o /tmp/assets.zip
           unzip -q /tmp/assets.zip -d /tmp/assets
           mkdir -p /tmp/a/fonts /tmp/a/sprites
           for f in "Noto Sans Regular" "Noto Sans Medium" "Noto Sans Italic"; do cp -r "/tmp/assets/basemaps-assets-main/fonts/$f" /tmp/a/fonts/; done
