@@ -380,20 +380,28 @@ jobs:
       - name: Try a route across the states
         if: env.ROUTING == 'test'
         run: |
-          # Join every state's piece (as the app does) and route between the middles of the first and last state.
+          set -o pipefail
+          # Join every state's piece (as the app does) and route from the first state to the last, between
+          # downtowns where we know one (a state's middle can be in a lake or a neighbor), else the middle.
           mkdir -p "$W/joined"
-          for d in "$W"/cut/*/; do cp -al -n "$d." "$W/joined/"; done
-          mid() { awk 'NF==2 && $1 ~ /^-?[0-9.E+-]+$/ {x+=$1; y+=$2; n++} END {printf "{\"lon\":%f,\"lat\":%f}", x/n, y/n}' "$W/in/$1.poly"; }
+          for d in "$W"/cut/*/; do cp -al --update=none "$d." "$W/joined/"; done
+          declare -A CITY=(
+            [delaware]='{"lat":39.1582,"lon":-75.5244}' [maryland]='{"lat":39.2904,"lon":-76.6122}'
+            [virginia]='{"lat":37.5407,"lon":-77.4360}' [west-virginia]='{"lat":38.3498,"lon":-81.6326}'
+            [north-carolina]='{"lat":35.7796,"lon":-78.6382}' [pennsylvania]='{"lat":40.2732,"lon":-76.8867}'
+          )
+          mid() { echo "${CITY[$1]:-$(awk 'NF==2 && $1 ~ /^-?[0-9.E+-]+$/ {x+=$1; y+=$2; n++} END {printf "{\"lon\":%f,\"lat\":%f}", x/n, y/n}' "$W/in/$1.poly")}"; }
           A=$(echo "$STATES" | jq -r '.state[0].slug'); B=$(echo "$STATES" | jq -r '.state[-1].slug')
           REQ="{\"locations\":[$(mid "$A"),$(mid "$B")],\"costing\":\"auto\",\"directions_options\":{\"units\":\"miles\"}}"
           echo "$A to $B: $REQ"
           docker run --rm --user 0 -v "$W:/data" ghcr.io/valhalla/valhalla:3.9.2 bash -ec "
             valhalla_build_config --mjolnir-tile-dir /data/joined --mjolnir-tile-extract '' > /data/joined.json
             valhalla_service /data/joined.json route '$REQ'
-          " > "$W/route.out"
+          " > "$W/route.out" || true
           # Valhalla logs to the same output; the answer is the JSON line.
           grep '^{' "$W/route.out" | tail -1 > "$W/route.json" || { cat "$W/route.out"; exit 1; }
-          jq -e '.trip.summary | "Route found: \(.length) mi, \(.time / 3600 | floor) h \(.time % 3600 / 60 | floor) min"' "$W/route.json"
+          jq -e '.trip.summary | "Route found: \(.length) mi, \(.time / 3600 | floor) h \(.time % 3600 / 60 | floor) min"' "$W/route.json" \
+            || { cat "$W/route.out"; exit 1; }
 
       - name: Publish each state's piece
         run: |
