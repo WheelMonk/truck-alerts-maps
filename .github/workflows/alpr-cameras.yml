@@ -47,7 +47,7 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      max-parallel: 8
+      max-parallel: 4
       matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
     env:
       GH_TOKEN: ${{ github.token }}
@@ -60,7 +60,12 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool >/dev/null
           mkdir -p work
-          curl -sfL --retry 6 --retry-delay 30 --retry-all-errors "https://download.geofabrik.de/$GEOFABRIK-latest.osm.pbf" -o work/region.osm.pbf
+          # Geofabrik sometimes refuses or drops connections when many jobs download at once: keep trying.
+          for try in 1 2 3; do
+            curl -sfL --retry 8 --retry-delay 60 --retry-all-errors "https://download.geofabrik.de/$GEOFABRIK-latest.osm.pbf" -o work/region.osm.pbf && break
+            echo "Download failed (try $try); waiting"; sleep 120
+          done
+          test -s work/region.osm.pbf
           osmium tags-filter work/region.osm.pbf n/surveillance:type=ALPR,alpr -o work/alpr.osm.pbf --overwrite
           osmium export work/alpr.osm.pbf -f geojsonseq -a type,id -o work/alpr.geojsonseq --overwrite
           python3 scripts/build_cameras.py --geojsonseq work/alpr.geojsonseq --out work/alpr_cameras.json
