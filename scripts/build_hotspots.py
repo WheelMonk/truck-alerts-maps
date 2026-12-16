@@ -67,10 +67,11 @@ FIPS = {
 # FARS codes (FARS Analytical User's Manual). WEATHER: 2 rain; 3 sleet/hail, 4 snow,
 # 11 blowing snow, 12 freezing rain. LGT_COND: 2 dark not lighted, 3 dark lighted, 6 dark unknown.
 FARS_WET, FARS_ICE, FARS_DARK = {2}, {3, 4, 11, 12}, {2, 3, 6}
-# VDOT (Virginia FR300 police report) codes. Surface: 2 wet, 9 standing/moving water; 3 snowy,
-# 4 icy, 10 slush. Weather: 3 mist, 4 rain; 5 snow, 6 sleet/hail. Light: 4-6 darkness.
+# VDOT (Virginia FR300 police report) codes. Surface: 1 dry, 2 wet, 3 snowy, 4 icy, 9 standing/moving
+# water, 10 slush. Weather: 1 no adverse, 3 fog, 4 mist, 5 rain, 6 snow, 7 sleet/hail.
+# Light: 1 dawn, 2 daylight, 3 dusk, 4-6 darkness. (Checked against the counts in a full 2021-2025 pull.)
 VDOT_WET_SURF, VDOT_ICE_SURF = {2, 9}, {3, 4, 10}
-VDOT_WET_WX, VDOT_ICE_WX = {3, 4}, {5, 6}
+VDOT_WET_WX, VDOT_ICE_WX = {4, 5}, {6, 7}
 VDOT_DARK = {4, 5, 6}
 
 Crash = collections.namedtuple("Crash", "lat lon severe fatal wet ice dark road")
@@ -118,7 +119,8 @@ def fars_years(work):
                     f.write(data)
             with zipfile.ZipFile(path) as z:
                 name = next(n for n in z.namelist() if re.search(r"(^|/)accident\.csv$", n, re.I))
-                got[y] = z.read(name).decode("latin-1")
+                raw = z.read(name)
+                got[y] = raw[3:].decode("latin-1") if raw.startswith(b"\xef\xbb\xbf") else raw.decode("latin-1")
             log(f"FARS {y}: ok")
         except urllib.error.HTTPError:
             log(f"FARS {y}: not released yet")
@@ -131,10 +133,11 @@ def fars_years(work):
 def parse_fars(texts):
     """{state name: [Crash]} from accident.csv texts."""
     out = collections.defaultdict(list)
-    skipped = 0
+    skipped, per_file = 0, []
     for text in texts:
+        before = sum(map(len, out.values()))
         for row in csv.DictReader(io.StringIO(text)):
-            row = {k.strip().upper(): v for k, v in row.items() if k}
+            row = {re.sub(r"[^A-Z_]", "", k.upper()): v for k, v in row.items() if k}
             try:
                 lat, lon = float(row["LATITUDE"]), float(row["LONGITUD"])
             except (KeyError, ValueError):
@@ -149,7 +152,11 @@ def parse_fars(texts):
             wx, light = code(row.get("WEATHER")), code(row.get("LGT_COND"))
             out[state].append(Crash(lat, lon, True, True, wx in FARS_WET, wx in FARS_ICE,
                                     light in FARS_DARK, tidy_road(row.get("TWAY_ID", ""))))
+        per_file.append(sum(map(len, out.values())) - before)
+        log(f"  FARS file: {per_file[-1]} crashes")
     log(f"FARS: {sum(map(len, out.values()))} crashes with a location, {skipped} without")
+    if texts and any(n == 0 for n in per_file):
+        raise ValueError("a FARS file had no usable crashes; its columns may have changed")
     return out
 
 
