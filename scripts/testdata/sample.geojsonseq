@@ -1,0 +1,14 @@
+{"type": "Feature", "geometry": {"type": "Point", "coordinates": [-78.8689, 38.4496]}, "properties": {"place": "city", "name": "Harrisonburg"}}
+{"type": "Feature", "geometry": {"type": "Point", "coordinates": [-78.4767, 38.0293]}, "properties": {"place": "city", "name": "Charlottesville"}}
+{"type": "Feature", "geometry": {"type": "Point", "coordinates": [-78.4625, 38.6618]}, "properties": {"place": "town", "name": "Luray"}}
+{"type": "Feature", "geometry": {"type": "Point", "coordinates": [-79.0, 37.5]}, "properties": {"place": "hamlet", "name": "Harrisonburg Crossing"}}
+{"type": "Feature", "geometry": {"type": "Point", "coordinates": [-78.85, 38.43]}, "properties": {"amenity": "fuel", "name": "Sheetz", "brand": "Sheetz", "addr:housenumber": "1700", "addr:street": "South Main Street"}}
+{"type": "Feature", "geometry": {"type": "Point", "coordinates": [-78.5, 38.05]}, "properties": {"amenity": "fuel", "name": "Sheetz", "brand": "Sheetz"}}
+{"type": "Feature", "geometry": {"type": "Point", "coordinates": [-78.0, 38.0]}, "properties": {"highway": "rest_area", "name": "New Market Rest Area"}}
+{"type": "Feature", "geometry": {"type": "Point", "coordinates": [-78.87, 38.45]}, "properties": {"addr:housenumber": "123", "addr:street": "North Main Street", "addr:postcode": "22802"}}
+{"type": "Feature", "geometry": {"type": "Point", "coordinates": [-78.48, 38.031]}, "properties": {"addr:housenumber": "123", "addr:street": "Main Street"}}
+{"type": "Feature", "geometry": {"type": "LineString", "coordinates": [[-78.87, 38.44], [-78.87, 38.45], [-78.87, 38.46]]}, "properties": {"highway": "primary", "name": "North Main Street"}}
+{"type": "Feature", "geometry": {"type": "LineString", "coordinates": [[-78.871, 38.441], [-78.871, 38.451]]}, "properties": {"highway": "primary", "name": "North Main Street"}}
+{"type": "Feature", "geometry": {"type": "Point", "coordinates": [-78.47, 38.03]}, "properties": {"amenity": "cafe", "name": "Caf\u00e9 Cr\u00e8me"}}
+{"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-78.5, 38.6], [-78.3, 38.6], [-78.3, 38.8], [-78.5, 38.6]]]}, "properties": {"boundary": "national_park", "name": "Shenandoah National Park"}}
+{"type": "Feature", "geometry": {"type": "LineString", "coordinates": [[-78.9, 38.4], [-78.9, 38.41]]}, "properties": {"highway": "residential", "name": "Old Mill Rd"}}
