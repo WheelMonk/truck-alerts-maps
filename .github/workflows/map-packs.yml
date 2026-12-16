@@ -9,6 +9,8 @@ name: Map packs
 #   search.sqlite       - offline destination search: towns, places, addresses, streets (scripts/build_search.py)
 #   crash_hotspots.json - places with many crashes in the last 5 years (scripts/build_hotspots.py; NHTSA FARS,
 #                         plus VDOT for Virginia). Also refreshed on its own each year by crash-hotspots.yml.
+#   alpr_cameras.json   - license plate reader cameras (OpenStreetMap surveillance:type=ALPR, as DeFlock maps;
+#                         scripts/build_cameras.py). Also refreshed on its own each week by alpr-cameras.yml.
 #   assets.zip          - fonts and map icons (Protomaps basemaps-assets) plus pack.json
 # The list of states is states.json.
 # Run it from the Actions tab: Map packs -> Run workflow, with "all" or a list like "virginia,north-carolina".
@@ -146,6 +148,13 @@ jobs:
           rm work/search.osm.pbf work/search.geojsonseq
           ls -lh pack/search.sqlite
 
+      - name: ALPR cameras
+        continue-on-error: true
+        run: |
+          osmium tags-filter work/region.osm.pbf n/surveillance:type=ALPR,alpr -o work/alpr.osm.pbf --overwrite
+          osmium export work/alpr.osm.pbf -f geojsonseq -a type,id -o work/alpr.geojsonseq --overwrite
+          python3 scripts/build_cameras.py --geojsonseq work/alpr.geojsonseq --out pack/alpr_cameras.json
+
       - uses: actions/download-artifact@v4
         continue-on-error: true
         with:
@@ -200,7 +209,7 @@ jobs:
 
           # Split anything over the part size, and describe it all in the manifest.
           FILES='[]'
-          for f in map.pmtiles valhalla_tiles.tar search.sqlite crash_hotspots.json assets.zip; do
+          for f in map.pmtiles valhalla_tiles.tar search.sqlite crash_hotspots.json alpr_cameras.json assets.zip; do
             [ -f "pack/$f" ] || continue
             SIZE=$(stat -c %s "pack/$f"); SHA=$(sha256sum "pack/$f" | cut -d' ' -f1)
             BASE="$REGION-${f//_/-}"

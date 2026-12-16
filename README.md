@@ -13,6 +13,12 @@ and, for Virginia, VDOT's crash data (all crashes). It's refreshed on its own on
 **Crash hotspots** workflow (Actions → Crash hotspots → Run workflow), without rebuilding the maps.
 Hotspots hold counts only, never individual crash records.
 
+`alpr_cameras.json` lists automated license plate reader (ALPR) cameras: OpenStreetMap nodes tagged
+`surveillance:type=ALPR`, the cameras [DeFlock](https://deflock.me) maps. Built by `scripts/build_cameras.py`
+from each state's extract during a map build, and refreshed every week from the Overpass API by the
+**ALPR cameras** workflow (Actions → ALPR cameras → Run workflow), without rebuilding the maps.
+Each camera keeps its position, the way it faces, operator and maker.
+
 Built by the **Map packs** workflow (Actions → Map packs → Run workflow, states `all` or
 `virginia,north-carolina`). States are listed in `states.json`.
 
