@@ -7,6 +7,12 @@ tagged `pack-<state>` holding `<state>.json` (manifest) plus the map, routing, s
 `search.sqlite` is the offline destination search (towns, places, addresses, streets), built by
 `scripts/build_search.py`. Try it on the sample: `python3 scripts/build_search.py scripts/testdata/sample.geojsonseq /tmp/s.sqlite`.
 
+`crash_hotspots.json` lists places with many crashes in the last 5 years, built by
+`scripts/build_hotspots.py` from NHTSA's Fatality Analysis Reporting System (fatal crashes, every state)
+and, for Virginia, VDOT's crash data (all crashes). It's refreshed on its own once a year by the
+**Crash hotspots** workflow (Actions → Crash hotspots → Run workflow), without rebuilding the maps.
+Hotspots hold counts only, never individual crash records.
+
 Built by the **Map packs** workflow (Actions → Map packs → Run workflow, states `all` or
 `virginia,north-carolina`). States are listed in `states.json`.
 
@@ -14,3 +20,5 @@ Map data © OpenStreetMap contributors, available under the
 [Open Database License](https://opendatacommons.org/licenses/odbl/). Basemap tiles from
 [Protomaps](https://protomaps.com). Routing graph built with [Valhalla](https://github.com/valhalla/valhalla).
 Fonts: Noto Sans (SIL Open Font License).
+Crash data: NHTSA Fatality Analysis Reporting System (public domain, US government work);
+Virginia Department of Transportation crash data.
