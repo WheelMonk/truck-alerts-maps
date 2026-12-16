@@ -1,0 +1,59 @@
+name: Crash hotspots
+
+# Refreshes only the crash hotspot file (crash_hotspots.json) in each published state map pack,
+# without rebuilding the maps. Runs once a year on its own; run it by hand any time from the
+# Actions tab (Crash hotspots -> Run workflow, "all" or a list like "virginia,maryland").
+# A full map pack build (map-packs.yml) also builds this file, so both stay in step.
+# Sources: NHTSA FARS (fatal crashes, every state) and VDOT crash data (all crashes, Virginia).
+
+on:
+  workflow_dispatch:
+    inputs:
+      states:
+        description: "States to refresh: all, or slugs separated by commas"
+        default: all
+  schedule:
+    - cron: "0 6 1 2 *" # 1 February: the year before is complete in VDOT's data by then
+
+permissions:
+  contents: write
+
+concurrency:
+  group: crash-hotspots
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build crash hotspots
+        env:
+          WANT: ${{ inputs.states || 'all' }}
+        run: python3 scripts/build_hotspots.py --states "$WANT" --out hotspots --work work
+
+      - name: Add them to the published map packs
+        run: |
+          for f in hotspots/*.json; do
+            REGION=$(basename "$f" .json); TAG="pack-$REGION"; ASSET="$REGION-crash-hotspots.json"
+            rm -rf /tmp/m && mkdir /tmp/m
+            if ! gh release download "$TAG" -p "$REGION.json" -D /tmp/m 2>/dev/null; then
+              echo "$REGION: no map pack published yet, skipped"; continue
+            fi
+            SIZE=$(stat -c %s "$f"); SHA=$(sha256sum "$f" | cut -d' ' -f1)
+            if jq -e --arg h "$SHA" '.files[] | select(.path == "crash_hotspots.json" and .sha256 == $h)' "/tmp/m/$REGION.json" >/dev/null; then
+              echo "$REGION: unchanged"; continue
+            fi
+            cp "$f" "/tmp/$ASSET"
+            gh release upload "$TAG" "/tmp/$ASSET" --clobber
+            # Then the manifest, so a phone never sees a checksum for a file that isn't there yet.
+            jq --arg p crash_hotspots.json --argjson s "$SIZE" --arg h "$SHA" --arg a "$ASSET" \
+              '.files = ([.files[] | select(.path != $p)] + [{path: $p, size: $s, sha256: $h, parts: [$a], unzip: false}])
+               | .bytes = (.files | map(.size) | add) | .hotspots_built = (now | todate)' \
+              "/tmp/m/$REGION.json" > "/tmp/$REGION.json"
+            gh release upload "$TAG" "/tmp/$REGION.json" --clobber
+            echo "$REGION: $(jq '.hotspots | length' "$f") hotspots published"
+          done

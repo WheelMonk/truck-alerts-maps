@@ -7,6 +7,8 @@ name: Map packs
 #   map.pmtiles         - basemap from the Protomaps daily build (OpenStreetMap data, ODbL)
 #   valhalla_tiles.tar  - routing graph for on-device Valhalla (same version as valhalla-mobile)
 #   search.sqlite       - offline destination search: towns, places, addresses, streets (scripts/build_search.py)
+#   crash_hotspots.json - places with many crashes in the last 5 years (scripts/build_hotspots.py; NHTSA FARS,
+#                         plus VDOT for Virginia). Also refreshed on its own each year by crash-hotspots.yml.
 #   assets.zip          - fonts and map icons (Protomaps basemaps-assets) plus pack.json
 # The list of states is states.json.
 # Run it from the Actions tab: Map packs -> Run workflow, with "all" or a list like "virginia,north-carolina".
@@ -48,8 +50,28 @@ jobs:
           echo "matrix={\"state\":$M}" >> "$GITHUB_OUTPUT"
           echo "$M" | jq -r '.[].name'
 
-  build:
+  # Crash data is national, so it's downloaded once here rather than in every state's job.
+  hotspots:
     needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build crash hotspots
+        env:
+          WANT: ${{ join(fromJson(needs.plan.outputs.matrix).state.*.slug, ',') }}
+        run: python3 scripts/build_hotspots.py --states "$WANT" --out hotspots --work work
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hotspots
+          path: hotspots
+          retention-days: 3
+
+  build:
+    needs: [plan, hotspots]
+    # Map packs still build if the crash data couldn't be fetched; they keep the old hotspot file.
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 360
     strategy:
@@ -124,6 +146,25 @@ jobs:
           rm work/search.osm.pbf work/search.geojsonseq
           ls -lh pack/search.sqlite
 
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: hotspots
+          path: /tmp/hotspots
+
+      - name: Crash hotspots
+        continue-on-error: true
+        run: |
+          if [ -f "/tmp/hotspots/$REGION.json" ]; then
+            cp "/tmp/hotspots/$REGION.json" pack/crash_hotspots.json
+          elif gh release download "pack-$REGION" -p "$REGION-crash-hotspots.json" -D /tmp/old 2>/dev/null; then
+            echo "No new crash hotspots; keeping the ones already published."
+            cp "/tmp/old/$REGION-crash-hotspots.json" pack/crash_hotspots.json
+          else
+            echo "No crash hotspots for this state."
+          fi
+          test -f pack/crash_hotspots.json && jq '.hotspots | length' pack/crash_hotspots.json || true
+
       - name: Routing tiles (Valhalla 3.9.2)
         run: |
           mkdir -p work/valhalla_tiles
@@ -159,7 +200,8 @@ jobs:
 
           # Split anything over the part size, and describe it all in the manifest.
           FILES='[]'
-          for f in map.pmtiles valhalla_tiles.tar search.sqlite assets.zip; do
+          for f in map.pmtiles valhalla_tiles.tar search.sqlite crash_hotspots.json assets.zip; do
+            [ -f "pack/$f" ] || continue
             SIZE=$(stat -c %s "pack/$f"); SHA=$(sha256sum "pack/$f" | cut -d' ' -f1)
             BASE="$REGION-${f//_/-}"
             if [ "$SIZE" -gt "$PART_BYTES" ]; then
