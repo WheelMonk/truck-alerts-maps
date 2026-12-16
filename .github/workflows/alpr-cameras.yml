@@ -33,7 +33,7 @@ jobs:
       - name: Fetch cameras from OpenStreetMap
         env:
           WANT: ${{ inputs.states || 'all' }}
-        run: python3 scripts/build_cameras.py --overpass --states "$WANT" --out cameras
+        run: python3 -u scripts/build_cameras.py --overpass --states "$WANT" --out cameras
 
       - name: Add them to the published map packs
         run: |

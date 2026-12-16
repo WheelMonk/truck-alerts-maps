@@ -118,26 +118,48 @@ def from_geojsonseq(path):
     return cams
 
 
-def overpass(code):
-    q = (f'[out:json][timeout:300];area["ISO3166-2"="US-{code}"]["boundary"="administrative"]->.a;'
-         f'node["surveillance:type"="ALPR"](area.a);out;')
-    body = urllib.parse.urlencode({"data": q}).encode()
+def overpass_query(codes):
+    """One request for every wanted state: the server loops over the state boundaries itself.
+    Asking state by state was too slow (51 heavy area searches, each queued separately)."""
+    areas = "".join(f'area["ISO3166-2"="US-{c}"]["boundary"="administrative"];' for c in codes)
+    return (f'[out:json][timeout:1500][maxsize:1073741824];({areas})->.states;'
+            f'foreach.states->.s(.s out tags;node["surveillance:type"="ALPR"](area.s);out;);')
+
+
+def split_by_state(data):
+    """Elements come as: a state's area (with its ISO3166-2 code), then that state's cameras."""
+    out, code = {}, None
+    for e in data.get("elements", []):
+        if e.get("type") == "area":
+            code = (e.get("tags") or {}).get("ISO3166-2", "").replace("US-", "")
+            out.setdefault(code, [])
+        elif e.get("type") == "node" and code:
+            c = camera(e["id"], e["lat"], e["lon"], e.get("tags", {}))
+            if c:
+                out[code].append(c)
+    return out
+
+
+def overpass(codes):
+    body = urllib.parse.urlencode({"data": overpass_query(codes)}).encode()
     last = None
-    for attempt in range(6):
+    for attempt in range(len(OVERPASS) * 2):
         url = OVERPASS[attempt % len(OVERPASS)]
+        t0 = time.time()
         try:
             req = urllib.request.Request(url, data=body, headers={"User-Agent": UA})
-            with urllib.request.urlopen(req, timeout=360) as r:
+            with urllib.request.urlopen(req, timeout=1600) as r:
                 data = json.load(r)
-            if "remark" in data and "error" in data["remark"].lower():
-                raise RuntimeError(data["remark"])
-            return [c for c in (camera(e["id"], e["lat"], e["lon"], e.get("tags", {}))
-                                for e in data.get("elements", []) if e.get("type") == "node") if c]
-        except (urllib.error.URLError, TimeoutError, RuntimeError, ValueError) as e:
+            remark = data.get("remark", "")
+            if "error" in remark.lower() or "timed out" in remark.lower():
+                raise RuntimeError(remark)
+            print(f"{url}: answered in {time.time() - t0:.0f} s", flush=True)
+            return split_by_state(data)
+        except (urllib.error.URLError, TimeoutError, RuntimeError, ValueError, OSError) as e:
             last = e
-            print(f"  {url}: {e}; trying again", file=sys.stderr)
-            time.sleep(30 * (attempt + 1))
-    raise RuntimeError(f"Overpass failed for US-{code}: {last}")
+            print(f"{url}: {e} after {time.time() - t0:.0f} s; trying the next server", file=sys.stderr, flush=True)
+            time.sleep(60)
+    raise RuntimeError(f"Overpass failed: {last}")
 
 
 def document(cams):
@@ -179,27 +201,20 @@ def main():
         states = json.load(f)["states"]
     want = None if a.states.strip() == "all" else {s.strip() for s in a.states.split(",") if s.strip()}
     os.makedirs(a.out, exist_ok=True)
-    failed = []
-    for s in states:
-        if want is not None and s["slug"] not in want:
+    picked = [s for s in states if want is None or s["slug"] in want]
+    codes = {s["slug"]: STATE_CODES[s["name"]] for s in picked if s["name"] in STATE_CODES}
+    by_code = overpass(sorted(set(codes.values())))
+    missing = []
+    for slug, code in codes.items():
+        if code not in by_code:
+            # The state's boundary wasn't found, so an empty list would wrongly wipe its cameras.
+            missing.append(slug)
             continue
-        code = STATE_CODES.get(s["name"])
-        if not code:
-            print(f"{s['slug']}: no state code, skipped")
-            continue
-        try:
-            cams = overpass(code)
-        except RuntimeError as e:
-            print(f"{s['slug']}: {e}", file=sys.stderr)
-            failed.append(s["slug"])
-            continue
-        write(os.path.join(a.out, s["slug"] + ".json"), cams)
-        print(f"{s['slug']}: {len(cams)} cameras")
-        time.sleep(5)  # be gentle with the free Overpass servers
-    if failed:
-        print("Failed: " + ",".join(failed), file=sys.stderr)
-        # Partial results are still published; fail only if nothing worked.
-        if len(failed) == len([s for s in states if want is None or s["slug"] in want]):
+        write(os.path.join(a.out, slug + ".json"), by_code[code])
+        print(f"{slug}: {len(by_code[code])} cameras", flush=True)
+    if missing:
+        print("No state boundary found for: " + ",".join(missing), file=sys.stderr)
+        if len(missing) == len(codes):
             sys.exit(1)
 
 
