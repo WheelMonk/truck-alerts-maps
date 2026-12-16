@@ -5,7 +5,12 @@ name: Map packs
 #   https://github.com/<repo>/releases/download/pack-<state>/<state>.json   (manifest, uploaded last)
 # Files in each pack (GitHub limits a release file to 2 GB, so big files are split into parts):
 #   map.pmtiles         - basemap from the Protomaps daily build (OpenStreetMap data, ODbL)
-#   valhalla_tiles.tar  - routing graph for on-device Valhalla (same version as valhalla-mobile)
+#   valhalla_tiles.tar  - routing graph for on-device Valhalla (same version as valhalla-mobile). When every
+#                         state is built (states "all", and the monthly run), the routing job builds ONE graph
+#                         for the whole country and cuts it into a piece per state (scripts/cut_routing.py).
+#                         Pieces from the same graph fit together, so the app joins the states it has and
+#                         routes across state lines. The manifest's routing_build names the graph. A run for
+#                         only some states keeps each state's nationwide piece as it is.
 #   search.sqlite       - offline destination search: towns, places, addresses, streets (scripts/build_search.py)
 #   crash_hotspots.json - places with many crashes in the last 5 years (scripts/build_hotspots.py; NHTSA FARS,
 #                         plus VDOT for Virginia). Also refreshed on its own each year by crash-hotspots.yml.
@@ -14,6 +19,7 @@ name: Map packs
 #   assets.zip          - fonts and map icons (Protomaps basemaps-assets) plus pack.json
 # The list of states is states.json.
 # Run it from the Actions tab: Map packs -> Run workflow, with "all" or a list like "virginia,north-carolina".
+# It also rebuilds every state on its own once a month, with fresh OpenStreetMap data.
 
 on:
   workflow_dispatch:
@@ -24,6 +30,14 @@ on:
       maxzoom:
         description: "Highest map zoom (each level roughly doubles the size; big states drop a level automatically)"
         default: "15"
+      routing:
+        description: "auto: nationwide routing graph when building all states. test: build a graph from just these states and try a route across them, publish nothing"
+        type: choice
+        options: [auto, test]
+        default: auto
+  # Every state, once a month (the 3rd, early morning US time), so maps, roads and search stay fresh.
+  schedule:
+    - cron: "0 7 3 * *"
   # Also runs when this file changes on a branch, so the pipeline is tested before it reaches main.
   push:
     branches-ignore: [main]
@@ -37,12 +51,23 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.pick.outputs.matrix }}
+      # national: build one routing graph for the country and publish each state's piece.
+      # test: build a graph from this run's states and try a route, publish nothing (branch pushes).
+      # off: each state keeps its routing as it is (or gets its own, for a state that has none yet).
+      routing: ${{ steps.pick.outputs.routing }}
     steps:
       - uses: actions/checkout@v4
       - id: pick
         env:
-          WANT: ${{ inputs.states || 'virginia' }}
+          WANT: ${{ inputs.states || (github.event_name == 'schedule' && 'all') || 'virginia' }}
+          ROUTING: ${{ inputs.routing || 'auto' }}
+          EVENT: ${{ github.event_name }}
         run: |
+          if [ "$ROUTING" = test ] || [ "$EVENT" = push ]; then R=test
+          elif [ "$WANT" = all ]; then R=national
+          else R=off; fi
+          echo "routing=$R" >> "$GITHUB_OUTPUT"
+          echo "Routing: $R"
           if [ "$WANT" = all ]; then
             M=$(jq -c '[.states[]]' states.json)
           else
@@ -87,6 +112,7 @@ jobs:
       GEOFABRIK: ${{ matrix.state.geofabrik }}
       BBOX_OVERRIDE: ${{ matrix.state.bbox }}
       MAXZOOM: ${{ inputs.maxzoom || '15' }}
+      ROUTING: ${{ needs.plan.outputs.routing }}
       # 1900 MiB: safely under GitHub's 2 GiB limit per release file.
       PART_BYTES: "1992294400"
     steps:
@@ -113,6 +139,25 @@ jobs:
           fi
           echo "Bounding box: $BBOX"
           echo "BBOX=$BBOX" >> "$GITHUB_ENV"
+
+      - name: Road data for the nationwide routing graph
+        if: env.ROUTING != 'off'
+        run: |
+          # Only what Valhalla reads: roads, ferries, turn restrictions, route and sign relations, and
+          # borders (Valhalla needs the state and country lines), with the ways and nodes they use.
+          mkdir -p routing
+          osmium tags-filter work/region.osm.pbf w/highway w/route=ferry r/type=restriction r/type=route \
+            r/type=destination_sign r/boundary=administrative -o "routing/$REGION.osm.pbf" --overwrite
+          curl -sfL --retry 6 --retry-delay 30 --retry-all-errors "https://download.geofabrik.de/$GEOFABRIK.poly" -o "routing/$REGION.poly"
+          ls -lh routing
+
+      - uses: actions/upload-artifact@v4
+        if: env.ROUTING != 'off'
+        with:
+          name: routing-${{ matrix.state.slug }}
+          path: routing
+          retention-days: 2
+          compression-level: 0
 
       - name: Basemap extract
         run: |
@@ -176,18 +221,30 @@ jobs:
 
       - name: Routing tiles (Valhalla 3.9.2)
         run: |
-          mkdir -p work/valhalla_tiles
-          docker run --rm --user 0 -v "$PWD/work:/data" ghcr.io/valhalla/valhalla:3.9.2 bash -ec '
-            valhalla_build_config --mjolnir-tile-dir /data/valhalla_tiles --mjolnir-tile-extract /data/valhalla_tiles.tar \
-              --mjolnir-timezone /data/valhalla_tiles/timezones.sqlite --mjolnir-admin /data/valhalla_tiles/admins.sqlite > /data/valhalla.json
-            valhalla_build_timezones > /data/valhalla_tiles/timezones.sqlite
-            valhalla_build_admins -c /data/valhalla.json /data/region.osm.pbf
-            valhalla_build_tiles -c /data/valhalla.json /data/region.osm.pbf
-            valhalla_build_extract -c /data/valhalla.json -v
-          '
-          sudo mv work/valhalla_tiles.tar pack/
+          # A state that has its piece of the nationwide graph keeps it: the run for all states replaces every
+          # piece at once, so pieces always fit together. In that run (national) the routing job replaces the
+          # old routing after this, so it's kept for now too. Otherwise the state gets a graph of its own.
+          rm -rf /tmp/oldm && mkdir -p /tmp/oldm
+          gh release download "pack-$REGION" -p "$REGION.json" -D /tmp/oldm 2>/dev/null || true
+          OLD="/tmp/oldm/$REGION.json"
+          if [ -f "$OLD" ] && jq -e '.files[] | select(.path == "valhalla_tiles.tar")' "$OLD" >/dev/null \
+             && { jq -e '.routing_build' "$OLD" >/dev/null || [ "$ROUTING" = national ]; }; then
+            echo "Keeping the published routing graph ($(jq -r '.routing_build // "this state only"' "$OLD"))."
+            cp "$OLD" /tmp/keep-routing.json
+          else
+            mkdir -p work/valhalla_tiles
+            docker run --rm --user 0 -v "$PWD/work:/data" ghcr.io/valhalla/valhalla:3.9.2 bash -ec '
+              valhalla_build_config --mjolnir-tile-dir /data/valhalla_tiles --mjolnir-tile-extract /data/valhalla_tiles.tar \
+                --mjolnir-timezone /data/valhalla_tiles/timezones.sqlite --mjolnir-admin /data/valhalla_tiles/admins.sqlite > /data/valhalla.json
+              valhalla_build_timezones > /data/valhalla_tiles/timezones.sqlite
+              valhalla_build_admins -c /data/valhalla.json /data/region.osm.pbf
+              valhalla_build_tiles -c /data/valhalla.json /data/region.osm.pbf
+              valhalla_build_extract -c /data/valhalla.json -v
+            '
+            sudo mv work/valhalla_tiles.tar pack/
+            ls -lh pack/valhalla_tiles.tar
+          fi
           sudo rm -rf work/valhalla_tiles work/region.osm.pbf
-          ls -lh pack/valhalla_tiles.tar
 
       - name: Package
         run: |
@@ -224,7 +281,13 @@ jobs:
             FILES=$(echo "$FILES" | jq -c --arg p "$f" --argjson s "$SIZE" --arg h "$SHA" --argjson parts "$PARTS" --argjson u "$UNZIP" \
               '. + [{path: $p, size: $s, sha256: $h, parts: $parts, unzip: $u}]')
           done
-          jq --argjson files "$FILES" '. + {files: $files, bytes: ($files | map(.size) | add)}' /tmp/pack.json > "out/$REGION.json"
+          # Routing kept from the published pack: same files (already in the release), same graph name.
+          RB='{}'
+          if [ -f /tmp/keep-routing.json ]; then
+            FILES=$(echo "$FILES" | jq -c --slurpfile o /tmp/keep-routing.json '. + [$o[0].files[] | select(.path == "valhalla_tiles.tar")]')
+            RB=$(jq -c 'if .routing_build then {routing_build} else {} end' /tmp/keep-routing.json)
+          fi
+          jq --argjson files "$FILES" --argjson rb "$RB" '. + {files: $files, bytes: ($files | map(.size) | add)} + $rb' /tmp/pack.json > "out/$REGION.json"
           cat "out/$REGION.json"
           ls -lh out
 
@@ -240,4 +303,138 @@ jobs:
           KEEP=$(jq -r '.files[].parts[]' "out/$REGION.json"; echo "$REGION.json")
           gh release view "$TAG" --json assets -q '.assets[].name' | while read -r a; do
             echo "$KEEP" | grep -qxF "$a" || gh release delete-asset "$TAG" "$a" -y
+          done
+
+  # One routing graph for the whole country, cut into a piece per state. Runs after the state builds,
+  # from the road data each of them saved (so OpenStreetMap is downloaded only once per state).
+  routing:
+    needs: [plan, build]
+    if: ${{ !cancelled() && needs.plan.outputs.routing != 'off' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ROUTING: ${{ needs.plan.outputs.routing }}
+      STATES: ${{ needs.plan.outputs.matrix }}
+      PART_BYTES: "1992294400"
+      W: /mnt/routing
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+          sudo mkdir -p "$W" && sudo chown "$USER" "$W"
+          df -h / /mnt
+
+      - name: Tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool >/dev/null
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: routing-*
+          merge-multiple: true
+          path: ${{ env.W }}/in
+
+      - name: Road data for every state
+        run: |
+          # A state whose build failed still needs its roads, or the graph has a hole. Try once more here.
+          for PAIR in $(echo "$STATES" | jq -r '.state[] | "\(.slug)=\(.geofabrik)"'); do
+            SLUG=${PAIR%%=*}; GEO=${PAIR#*=}
+            [ -f "$W/in/$SLUG.osm.pbf" ] && [ -f "$W/in/$SLUG.poly" ] && continue
+            echo "$SLUG: no road data from its build, downloading"
+            curl -sfL --retry 8 --retry-delay 60 --retry-all-errors "https://download.geofabrik.de/$GEO-latest.osm.pbf" -o "$W/full.osm.pbf"
+            osmium tags-filter "$W/full.osm.pbf" w/highway w/route=ferry r/type=restriction r/type=route \
+              r/type=destination_sign r/boundary=administrative -o "$W/in/$SLUG.osm.pbf" --overwrite
+            curl -sfL --retry 6 --retry-delay 30 --retry-all-errors "https://download.geofabrik.de/$GEO.poly" -o "$W/in/$SLUG.poly"
+            rm -f "$W/full.osm.pbf"
+          done
+          ls -l "$W/in" | head -120
+          # States share roads along their borders; merging keeps one copy. If OpenStreetMap moved on between
+          # two states' downloads, keep only the newest version of each road.
+          osmium merge "$W"/in/*.osm.pbf -o "$W/merged.osm.pbf" --overwrite
+          osmium time-filter "$W/merged.osm.pbf" -o "$W/roads.osm.pbf" --overwrite
+          rm "$W/merged.osm.pbf" "$W"/in/*.osm.pbf
+          ls -lh "$W/roads.osm.pbf"
+
+      - name: Nationwide routing graph (Valhalla 3.9.2)
+        run: |
+          mkdir -p "$W/graph"
+          docker run --rm --user 0 -v "$W:/data" ghcr.io/valhalla/valhalla:3.9.2 bash -ec '
+            valhalla_build_config --mjolnir-tile-dir /data/graph --mjolnir-tile-extract /data/unused.tar \
+              --mjolnir-timezone /data/timezones.sqlite --mjolnir-admin /data/admins.sqlite > /data/valhalla.json
+            valhalla_build_timezones > /data/timezones.sqlite
+            valhalla_build_admins -c /data/valhalla.json /data/roads.osm.pbf
+            valhalla_build_tiles -c /data/valhalla.json /data/roads.osm.pbf
+          '
+          sudo chown -R "$USER" "$W"
+          rm "$W/roads.osm.pbf"
+          du -sh "$W/graph"; df -h /mnt
+          echo "BUILD=r$(date -u +%Y%m%d)" >> "$GITHUB_ENV"
+
+      - name: Cut it into states
+        run: |
+          SLUGS=$(echo "$STATES" | jq -r '[.state[].slug] | join(",")')
+          python3 scripts/cut_routing.py --tiles "$W/graph" --polys "$W/in" --out "$W/cut" --states "$SLUGS"
+
+      - name: Try a route across the states
+        if: env.ROUTING == 'test'
+        run: |
+          set -o pipefail
+          # Join every state's piece (as the app does) and route from the first state to the last, between
+          # downtowns where we know one (a state's middle can be in a lake or a neighbor), else the middle.
+          mkdir -p "$W/joined"
+          for d in "$W"/cut/*/; do cp -al --update=none "$d." "$W/joined/"; done
+          declare -A CITY=(
+            [delaware]='{"lat":39.1582,"lon":-75.5244}' [maryland]='{"lat":39.2904,"lon":-76.6122}'
+            [virginia]='{"lat":37.5407,"lon":-77.4360}' [west-virginia]='{"lat":38.3498,"lon":-81.6326}'
+            [north-carolina]='{"lat":35.7796,"lon":-78.6382}' [pennsylvania]='{"lat":40.2732,"lon":-76.8867}'
+          )
+          mid() { echo "${CITY[$1]:-$(awk 'NF==2 && $1 ~ /^-?[0-9.E+-]+$/ {x+=$1; y+=$2; n++} END {printf "{\"lon\":%f,\"lat\":%f}", x/n, y/n}' "$W/in/$1.poly")}"; }
+          A=$(echo "$STATES" | jq -r '.state[0].slug'); B=$(echo "$STATES" | jq -r '.state[-1].slug')
+          REQ="{\"locations\":[$(mid "$A"),$(mid "$B")],\"costing\":\"auto\",\"directions_options\":{\"units\":\"miles\"}}"
+          echo "$A to $B: $REQ"
+          docker run --rm --user 0 -v "$W:/data" ghcr.io/valhalla/valhalla:3.9.2 bash -ec "
+            valhalla_build_config --mjolnir-tile-dir /data/joined --mjolnir-tile-extract '' > /data/joined.json
+            valhalla_service /data/joined.json route '$REQ'
+          " > "$W/route.out" || true
+          # Valhalla logs to the same output; the answer is the JSON line.
+          grep '^{' "$W/route.out" | tail -1 > "$W/route.json" || { cat "$W/route.out"; exit 1; }
+          jq -e '.trip.summary | "Route found: \(.length) mi, \(.time / 3600 | floor) h \(.time % 3600 / 60 | floor) min"' "$W/route.json" \
+            || { cat "$W/route.out"; exit 1; }
+
+      - name: Publish each state's piece
+        run: |
+          for REGION in $(echo "$STATES" | jq -r '.state[].slug'); do
+            TAG="pack-$REGION"
+            docker run --rm --user 0 -v "$W:/data" ghcr.io/valhalla/valhalla:3.9.2 bash -ec "
+              valhalla_build_config --mjolnir-tile-dir /data/cut/$REGION --mjolnir-tile-extract /data/$REGION.tar > /data/extract.json
+              valhalla_build_extract -c /data/extract.json --overwrite
+            " >/dev/null
+            sudo chown "$USER" "$W/$REGION.tar"
+            F="$W/$REGION.tar"; SIZE=$(stat -c %s "$F"); SHA=$(sha256sum "$F" | cut -d' ' -f1)
+            echo "$REGION: $((SIZE >> 20)) MB"
+            if [ "$ROUTING" = test ]; then rm "$F"; continue; fi
+            rm -rf "$W/m" "$W/out" && mkdir -p "$W/m" "$W/out"
+            if ! gh release download "$TAG" -p "$REGION.json" -D "$W/m" 2>/dev/null; then
+              echo "$REGION: no map pack published, skipped"; rm "$F"; continue
+            fi
+            BASE="$REGION-routing-$BUILD.tar"
+            if [ "$SIZE" -gt "$PART_BYTES" ]; then split -b "$PART_BYTES" -d -a 2 "$F" "$W/out/$BASE.part"; else mv "$F" "$W/out/$BASE"; fi
+            rm -f "$F"
+            PARTS=$(cd "$W/out" && ls -1 | jq -R . | jq -sc .)
+            for p in "$W"/out/*; do gh release upload "$TAG" "$p" --clobber; done
+            # Then the manifest, so a phone never sees a checksum for a file that isn't there yet. Fetched again
+            # just before, in case the weekly camera refresh changed it meanwhile.
+            gh release download "$TAG" -p "$REGION.json" -D "$W/m" --clobber
+            jq --argjson s "$SIZE" --arg h "$SHA" --argjson parts "$PARTS" --arg b "$BUILD" \
+              '.files = ([.files[] | select(.path != "valhalla_tiles.tar")] + [{path: "valhalla_tiles.tar", size: $s, sha256: $h, parts: $parts, unzip: false}])
+               | .bytes = (.files | map(.size) | add) | .routing_build = $b | .valhalla = "3.9.2"' \
+              "$W/m/$REGION.json" > "$W/$REGION.json"
+            gh release upload "$TAG" "$W/$REGION.json" --clobber
+            # Old routing files (this state's own graph, or an older nationwide piece).
+            gh release view "$TAG" --json assets -q '.assets[].name' | grep -E "^$REGION-(valhalla-tiles\.tar|routing-)" | while read -r a; do
+              echo "$PARTS" | jq -e --arg a "$a" 'index($a)' >/dev/null || gh release delete-asset "$TAG" "$a" -y
+            done
+            rm -rf "$W/out"
           done
