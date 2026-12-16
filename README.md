@@ -19,6 +19,14 @@ from each state's extract during a map build, and refreshed every week from the 
 **ALPR cameras** workflow (Actions → ALPR cameras → Run workflow), without rebuilding the maps.
 Each camera keeps its position, the way it faces, operator and maker.
 
+`valhalla_tiles.tar` is the offline routing graph. When every state is built, the workflow builds one
+graph for the whole country and cuts it into a piece per state (`scripts/cut_routing.py`), so the
+pieces fit together: the app joins the states it has downloaded and gives directions across state lines.
+A manifest's `routing_build` names the nationwide graph its piece came from; the app only joins pieces
+with the same name. A build of only some states keeps their pieces as they are.
+
+Every state is rebuilt on its own once a month (the 3rd), with fresh OpenStreetMap data.
+
 Built by the **Map packs** workflow (Actions → Map packs → Run workflow, states `all` or
 `virginia,north-carolina`). States are listed in `states.json`.
 
