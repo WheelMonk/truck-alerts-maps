@@ -1,0 +1,61 @@
+name: ALPR cameras
+
+# Refreshes only the license plate camera list (alpr_cameras.json) in each published state map pack,
+# without rebuilding the maps. Runs every week on its own; run it by hand any time from the
+# Actions tab (ALPR cameras -> Run workflow, "all" or a list like "virginia,maryland").
+# A full map pack build (map-packs.yml) also builds this file from the state's OpenStreetMap extract.
+# Source: OpenStreetMap nodes tagged surveillance:type=ALPR (what DeFlock maps), via the Overpass API. ODbL.
+
+on:
+  workflow_dispatch:
+    inputs:
+      states:
+        description: "States to refresh: all, or slugs separated by commas"
+        default: all
+  schedule:
+    - cron: "0 7 * * 1" # Mondays
+
+permissions:
+  contents: write
+
+concurrency:
+  group: alpr-cameras
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch cameras from OpenStreetMap
+        env:
+          WANT: ${{ inputs.states || 'all' }}
+        run: python3 scripts/build_cameras.py --overpass --states "$WANT" --out cameras
+
+      - name: Add them to the published map packs
+        run: |
+          for f in cameras/*.json; do
+            REGION=$(basename "$f" .json); TAG="pack-$REGION"; ASSET="$REGION-alpr-cameras.json"
+            rm -rf /tmp/m && mkdir /tmp/m
+            if ! gh release download "$TAG" -p "$REGION.json" -D /tmp/m 2>/dev/null; then
+              echo "$REGION: no map pack published yet, skipped"; continue
+            fi
+            # Compare the cameras only: the file's build time changes every week.
+            if gh release download "$TAG" -p "$ASSET" -O /tmp/old.json --clobber 2>/dev/null \
+               && [ "$(jq -c .cameras /tmp/old.json)" = "$(jq -c .cameras "$f")" ]; then
+              echo "$REGION: unchanged ($(jq '.cameras | length' "$f") cameras)"; continue
+            fi
+            SIZE=$(stat -c %s "$f"); SHA=$(sha256sum "$f" | cut -d' ' -f1)
+            cp "$f" "/tmp/$ASSET"
+            gh release upload "$TAG" "/tmp/$ASSET" --clobber
+            # Then the manifest, so a phone never sees a checksum for a file that isn't there yet.
+            jq --arg p alpr_cameras.json --argjson s "$SIZE" --arg h "$SHA" --arg a "$ASSET" \
+              '.files = ([.files[] | select(.path != $p)] + [{path: $p, size: $s, sha256: $h, parts: [$a], unzip: false}])
+               | .bytes = (.files | map(.size) | add) | .cameras_built = (now | todate)' \
+              "/tmp/m/$REGION.json" > "/tmp/$REGION.json"
+            gh release upload "$TAG" "/tmp/$REGION.json" --clobber
+            echo "$REGION: $(jq '.cameras | length' "$f") cameras published"
+          done
