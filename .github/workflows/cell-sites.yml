@@ -1,0 +1,81 @@
+name: 5G sites
+
+# Adds 5g_sites.json (every 5G cell site OpenCelliD knows about) to each published state map pack,
+# without rebuilding the maps. The app uses it for mmWave tower alerts: no public list says which
+# towers carry mmWave, so these count as "possible" and the phone confirms the real ones itself.
+# Source: OpenCelliD (https://opencellid.org), CC BY-SA 4.0; see scripts/build_cell_sites.py.
+# Runs monthly and only uploads states whose file changed.
+#
+# Needs a free OpenCelliD API token, saved as a repository secret (Settings -> Secrets and variables -> Actions):
+#   OPENCELLID_TOKEN   the token from your opencellid.org account page
+# Run it from the Actions tab: 5G sites -> Run workflow, with "all" or a list like "virginia,maryland".
+# Don't run it while Map packs, Cell coverage or ALPR cameras is publishing: they all rewrite <state>.json.
+
+on:
+  workflow_dispatch:
+    inputs:
+      states:
+        description: "States to refresh: all, or slugs separated by commas"
+        default: all
+  schedule:
+    - cron: "0 9 25 * *" # the 25th of each month (after Cell coverage on the 20th)
+
+permissions:
+  contents: write
+
+concurrency:
+  group: cell-sites
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: State outlines (Geofabrik .poly)
+        env:
+          WANT: ${{ inputs.states || 'all' }}
+        run: |
+          mkdir -p work/polys
+          jq -r --arg w "$WANT" '.states[] | select($w == "all" or (.slug as $s | $w | split(",") | map(gsub(" "; "")) | index($s) != null)) | "\(.slug) \(.geofabrik)"' states.json |
+          while read -r SLUG GF; do
+            # Small files, fetched one at a time with long retries: Geofabrik refuses connections when busy.
+            for i in 1 2 3 4 5 6; do
+              curl -sfL --retry 4 --retry-delay 20 --retry-all-errors "https://download.geofabrik.de/$GF.poly" -o "work/polys/$SLUG.poly" && break
+              echo "$SLUG: outline download failed (try $i), waiting"; sleep $((30 * i))
+            done
+            test -s "work/polys/$SLUG.poly" || echo "::warning::$SLUG: no outline, skipped"
+            sleep 1
+          done
+
+      - name: Build 5G site lists
+        env:
+          WANT: ${{ inputs.states || 'all' }}
+          OPENCELLID_TOKEN: ${{ secrets.OPENCELLID_TOKEN }}
+        run: python3 scripts/build_cell_sites.py --states "$WANT" --polys work/polys --out sites --work work
+
+      - name: Add them to the published map packs
+        run: |
+          for f in sites/*.json; do
+            REGION=$(basename "$f" .json); TAG="pack-$REGION"; ASSET="$REGION-5g-sites.json"
+            rm -rf /tmp/m && mkdir /tmp/m
+            if ! gh release download "$TAG" -p "$REGION.json" -D /tmp/m 2>/dev/null; then
+              echo "$REGION: no map pack published yet, skipped"; continue
+            fi
+            SIZE=$(stat -c %s "$f"); SHA=$(sha256sum "$f" | cut -d' ' -f1)
+            if jq -e --arg h "$SHA" '.files[] | select(.path == "5g_sites.json" and .sha256 == $h)' "/tmp/m/$REGION.json" >/dev/null; then
+              echo "$REGION: unchanged"; continue
+            fi
+            cp "$f" "/tmp/$ASSET"
+            gh release upload "$TAG" "/tmp/$ASSET" --clobber
+            # Then the manifest, so a phone never sees a checksum for a file that isn't there yet.
+            jq --arg p 5g_sites.json --argjson s "$SIZE" --arg h "$SHA" --arg a "$ASSET" \
+              '.files = ([.files[] | select(.path != $p)] + [{path: $p, size: $s, sha256: $h, parts: [$a], unzip: false}])
+               | .bytes = (.files | map(.size) | add) | .sites_built = (now | todate)' \
+              "/tmp/m/$REGION.json" > "/tmp/$REGION.json"
+            gh release upload "$TAG" "/tmp/$REGION.json" --clobber
+            echo "$REGION: $(jq '.sites | length' "$f") 5G sites published"
+          done
