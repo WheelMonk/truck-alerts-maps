@@ -36,6 +36,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # OpenCelliD allows only a few downloads per token per day, so a re-run the same day reuses them.
+      - name: Day stamp
+        id: day
+        run: echo "d=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+      - name: OpenCelliD files from earlier runs today
+        uses: actions/cache@v4
+        with:
+          path: work/ocid-*.csv.gz
+          key: opencellid-${{ steps.day.outputs.d }}
+
       - name: Build 5G site lists
         env:
           WANT: ${{ inputs.states || 'all' }}
