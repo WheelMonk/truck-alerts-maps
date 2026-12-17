@@ -45,6 +45,13 @@ saved as the repository secret `OPENCELLID_TOKEN`.
 checks and merges them nightly (`scripts/mmwave_master.py`) into `mmwave-towers.json.gz` (about 45 bytes a tower before gzip) in the `mmwave-master` release,
 which every phone downloads, and closes each issue with the result. Phone ids stay in `mmwave-state.json`, which only the workflow reads.
 
+`elevation.zip` holds the ground height about every 90 m over the state (one standard `.hgt` file per 1-degree
+square), for the app's elevation report on a planned route (total climb and descent, steepest grades, a height chart)
+and its estimate of how the hills change the truck's mpg. Built by `scripts/build_elevation.py` from
+[Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (SRTM and USGS 3DEP heights) by the **Elevation**
+workflow (Actions → Elevation → Run workflow). The ground doesn't change, so it runs only when started by hand;
+map builds keep the file. Try it: `python3 scripts/build_elevation.py --bbox=-81,37,-79,38 --out /tmp/e.zip`.
+
 `valhalla_tiles.tar` is the offline routing graph. When every state is built, the workflow builds one
 graph for the whole country and cuts it into a piece per state (`scripts/cut_routing.py`), so the
 pieces fit together: the app joins the states it has downloaded and gives directions across state lines.
@@ -63,4 +70,5 @@ Fonts: Noto Sans (SIL Open Font License).
 Crash data: NHTSA Fatality Analysis Reporting System (public domain, US government work);
 Virginia Department of Transportation crash data.
 Cell coverage: FCC National Broadband Map (public domain, US government work); carriers' own filings, not drive tests.
+Elevation: Terrain Tiles on AWS Open Data (Mapzen), from SRTM and USGS 3DEP (public domain, US government work).
 5G sites: OpenCelliD (opencellid.org), licensed under CC BY-SA 4.0.
