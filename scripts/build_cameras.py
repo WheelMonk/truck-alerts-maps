@@ -5,13 +5,11 @@ Source: OpenStreetMap nodes tagged surveillance:type=ALPR (usually with man_made
 These are the cameras DeFlock (deflock.me) shows; DeFlock's mappers add them to OpenStreetMap.
 Data (c) OpenStreetMap contributors, Open Database License (ODbL).
 
-Two ways in:
-  * From a state's OpenStreetMap extract during a full map pack build (no extra download):
-      osmium tags-filter region.osm.pbf n/surveillance:type=ALPR -o alpr.osm.pbf
-      osmium export alpr.osm.pbf -f geojsonseq -a type,id -o alpr.geojsonseq
-      build_cameras.py --geojsonseq alpr.geojsonseq --out pack/alpr_cameras.json
-  * From the Overpass API, for the weekly refresh that doesn't rebuild the maps:
-      build_cameras.py --overpass --states all --out cameras/      (writes cameras/<slug>.json)
+Input is a state's OpenStreetMap extract (Geofabrik), both in a full map pack build and in the
+weekly camera refresh (the public Overpass servers time out on state-sized searches):
+    osmium tags-filter region.osm.pbf n/surveillance:type=ALPR,alpr -o alpr.osm.pbf
+    osmium export alpr.osm.pbf -f geojsonseq -a type,id -o alpr.geojsonseq
+    build_cameras.py --geojsonseq alpr.geojsonseq --out alpr_cameras.json
 
 Each camera keeps only what the app needs: position, the way it faces (degrees, may be empty when
 unknown), who runs it and who made it. Python standard library only.
@@ -20,32 +18,7 @@ import argparse
 import json
 import os
 import re
-import sys
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
-
-UA = "TruckAlertsMaps/1.0 (ALPR camera list builder; github.com/WheelMonk/truck-alerts-maps)"
-OVERPASS = [
-    "https://overpass-api.de/api/interpreter",
-    "https://overpass.private.coffee/api/interpreter",
-    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
-]
-
-# ISO 3166-2 codes, by state name as in states.json (Overpass finds a state by its boundary's code).
-STATE_CODES = {
-    "Alabama": "AL", "Alaska": "AK", "Arizona": "AZ", "Arkansas": "AR", "California": "CA", "Colorado": "CO",
-    "Connecticut": "CT", "Delaware": "DE", "District of Columbia": "DC", "Florida": "FL", "Georgia": "GA",
-    "Hawaii": "HI", "Idaho": "ID", "Illinois": "IL", "Indiana": "IN", "Iowa": "IA", "Kansas": "KS",
-    "Kentucky": "KY", "Louisiana": "LA", "Maine": "ME", "Maryland": "MD", "Massachusetts": "MA",
-    "Michigan": "MI", "Minnesota": "MN", "Mississippi": "MS", "Missouri": "MO", "Montana": "MT",
-    "Nebraska": "NE", "Nevada": "NV", "New Hampshire": "NH", "New Jersey": "NJ", "New Mexico": "NM",
-    "New York": "NY", "North Carolina": "NC", "North Dakota": "ND", "Ohio": "OH", "Oklahoma": "OK",
-    "Oregon": "OR", "Pennsylvania": "PA", "Rhode Island": "RI", "South Carolina": "SC", "South Dakota": "SD",
-    "Tennessee": "TN", "Texas": "TX", "Utah": "UT", "Vermont": "VT", "Virginia": "VA", "Washington": "WA",
-    "West Virginia": "WV", "Wisconsin": "WI", "Wyoming": "WY",
-}
 
 COMPASS = {
     "N": 0, "NNE": 22.5, "NE": 45, "ENE": 67.5, "E": 90, "ESE": 112.5, "SE": 135, "SSE": 157.5,
@@ -118,28 +91,6 @@ def from_geojsonseq(path):
     return cams
 
 
-def overpass(code):
-    q = (f'[out:json][timeout:300];area["ISO3166-2"="US-{code}"]["boundary"="administrative"]->.a;'
-         f'node["surveillance:type"="ALPR"](area.a);out;')
-    body = urllib.parse.urlencode({"data": q}).encode()
-    last = None
-    for attempt in range(6):
-        url = OVERPASS[attempt % len(OVERPASS)]
-        try:
-            req = urllib.request.Request(url, data=body, headers={"User-Agent": UA})
-            with urllib.request.urlopen(req, timeout=360) as r:
-                data = json.load(r)
-            if "remark" in data and "error" in data["remark"].lower():
-                raise RuntimeError(data["remark"])
-            return [c for c in (camera(e["id"], e["lat"], e["lon"], e.get("tags", {}))
-                                for e in data.get("elements", []) if e.get("type") == "node") if c]
-        except (urllib.error.URLError, TimeoutError, RuntimeError, ValueError) as e:
-            last = e
-            print(f"  {url}: {e}; trying again", file=sys.stderr)
-            time.sleep(30 * (attempt + 1))
-    raise RuntimeError(f"Overpass failed for US-{code}: {last}")
-
-
 def document(cams):
     cams = sorted({c["id"]: c for c in cams}.values(), key=lambda c: c["id"])
     return {
@@ -160,47 +111,12 @@ def write(path, cams):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--geojsonseq", help="osmium export of one state's ALPR nodes")
-    ap.add_argument("--overpass", action="store_true", help="fetch each state from the Overpass API")
-    ap.add_argument("--states", default="all", help="with --overpass: all, or slugs separated by commas")
-    ap.add_argument("--states-file", default=os.path.join(os.path.dirname(__file__), "..", "states.json"))
-    ap.add_argument("--out", required=True, help="a file with --geojsonseq, a folder with --overpass")
+    ap.add_argument("--geojsonseq", required=True, help="osmium export of one state's ALPR nodes")
+    ap.add_argument("--out", required=True, help="the alpr_cameras.json to write")
     a = ap.parse_args()
-
-    if a.geojsonseq:
-        cams = from_geojsonseq(a.geojsonseq)
-        write(a.out, cams)
-        print(f"{len(cams)} cameras")
-        return
-
-    if not a.overpass:
-        ap.error("give --geojsonseq or --overpass")
-    with open(a.states_file, encoding="utf-8") as f:
-        states = json.load(f)["states"]
-    want = None if a.states.strip() == "all" else {s.strip() for s in a.states.split(",") if s.strip()}
-    os.makedirs(a.out, exist_ok=True)
-    failed = []
-    for s in states:
-        if want is not None and s["slug"] not in want:
-            continue
-        code = STATE_CODES.get(s["name"])
-        if not code:
-            print(f"{s['slug']}: no state code, skipped")
-            continue
-        try:
-            cams = overpass(code)
-        except RuntimeError as e:
-            print(f"{s['slug']}: {e}", file=sys.stderr)
-            failed.append(s["slug"])
-            continue
-        write(os.path.join(a.out, s["slug"] + ".json"), cams)
-        print(f"{s['slug']}: {len(cams)} cameras")
-        time.sleep(5)  # be gentle with the free Overpass servers
-    if failed:
-        print("Failed: " + ",".join(failed), file=sys.stderr)
-        # Partial results are still published; fail only if nothing worked.
-        if len(failed) == len([s for s in states if want is None or s["slug"] in want]):
-            sys.exit(1)
+    cams = from_geojsonseq(a.geojsonseq)
+    write(a.out, cams)
+    print(f"{len(cams)} cameras")
 
 
 if __name__ == "__main__":
