@@ -19,6 +19,11 @@ from each state's extract during a map build, and refreshed every week (from fre
 **ALPR cameras** workflow (Actions → ALPR cameras → Run workflow), without rebuilding the maps.
 Each camera keeps its position, the way it faces, operator and maker.
 
+**Backup:** the same workflow keeps `<state>-alpr-backup.json` files in the `alpr-backup` release. They hold every camera
+ever seen in the state, with the dates it was first and last seen, and keep cameras even after they disappear from
+OpenStreetMap, so the app can switch to them if the live list is ever lost (Settings → Preferences → License plate
+cameras). If a state's live count suddenly drops by more than 30%, the workflow keeps the old list in the map pack.
+
 `valhalla_tiles.tar` is the offline routing graph. When every state is built, the workflow builds one
 graph for the whole country and cuts it into a piece per state (`scripts/cut_routing.py`), so the
 pieces fit together: the app joins the states it has downloaded and gives directions across state lines.
