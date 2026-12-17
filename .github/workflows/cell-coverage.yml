@@ -1,0 +1,113 @@
+name: Cell coverage
+
+# Adds cell_coverage.bin (where AT&T, Verizon, T-Mobile and UScellular phones get a signal in a
+# moving vehicle) to each published state map pack, without rebuilding the maps. The app uses it to
+# warn about dead zones on a planned route, and again about 15 minutes before reaching one.
+# Source: FCC National Broadband Map, provider hexagon coverage for mobile broadband (4G LTE and 5G);
+# see scripts/build_coverage.py. The FCC publishes new data about twice a year; this checks monthly
+# and only uploads states whose file changed.
+#
+# Needs a free FCC API sign-in, saved as two repository secrets (Settings -> Secrets and variables -> Actions):
+#   FCC_USERNAME   the email you registered with at https://broadbandmap.fcc.gov
+#   FCC_API_TOKEN  the token from that site's "Manage API Access" page (the API calls it hash_value)
+# Run it from the Actions tab: Cell coverage -> Run workflow, with "all" or a list like "virginia,maryland".
+
+on:
+  workflow_dispatch:
+    inputs:
+      states:
+        description: "States to refresh: all, or slugs separated by commas"
+        default: all
+  schedule:
+    - cron: "0 9 20 * *" # the 20th of each month; unchanged states are skipped
+
+permissions:
+  contents: write
+
+concurrency:
+  group: cell-coverage
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    env:
+      FCC_USERNAME: ${{ secrets.FCC_USERNAME }}
+      FCC_API_TOKEN: ${{ secrets.FCC_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the FCC sign-in
+        run: |
+          if [ -z "$FCC_USERNAME" ] || [ -z "$FCC_API_TOKEN" ]; then
+            echo "::error::Add the FCC_USERNAME and FCC_API_TOKEN repository secrets first (see the top of this workflow file)."
+            exit 1
+          fi
+      - run: pip install -q h3 numpy
+      - name: List the FCC's newest coverage files
+        run: python3 scripts/build_coverage.py list --out listing.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fcc-listing
+          path: listing.json
+      - id: pick
+        env:
+          WANT: ${{ inputs.states || 'all' }}
+        run: |
+          if [ "$WANT" = all ]; then
+            M=$(jq -c '[.states[] | {slug, geofabrik}]' states.json)
+          else
+            M=$(jq -c --arg w "$WANT" '($w | gsub(" "; "") | split(",")) as $s | [.states[] | select(.slug as $x | $s | index($x)) | {slug, geofabrik}]' states.json)
+          fi
+          test "$(echo "$M" | jq length)" -gt 0 || { echo "No states matched '$WANT'"; exit 1; }
+          echo "matrix={\"state\":$M}" >> "$GITHUB_OUTPUT"
+
+  refresh:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 3 # go easy on the FCC's servers
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      FCC_USERNAME: ${{ secrets.FCC_USERNAME }}
+      FCC_API_TOKEN: ${{ secrets.FCC_API_TOKEN }}
+      REGION: ${{ matrix.state.slug }}
+      GEOFABRIK: ${{ matrix.state.geofabrik }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: fcc-listing
+      - run: pip install -q h3 numpy
+
+      - name: Build the coverage file
+        run: |
+          mkdir -p work
+          # The state's outline, so squares outside it say "no data" rather than "no service".
+          curl -sfL --retry 8 --retry-delay 30 --retry-all-errors "https://download.geofabrik.de/$GEOFABRIK.poly" -o "work/$REGION.poly"
+          python3 scripts/build_coverage.py state --listing listing.json --state "$REGION" --poly "work/$REGION.poly" --out work/cell_coverage.bin
+
+      - name: Add it to the published map pack
+        run: |
+          f=work/cell_coverage.bin; TAG="pack-$REGION"; ASSET="$REGION-cell-coverage.bin"
+          mkdir -p /tmp/m
+          if ! gh release download "$TAG" -p "$REGION.json" -D /tmp/m 2>/dev/null; then
+            echo "$REGION: no map pack published yet, skipped"; exit 0
+          fi
+          SIZE=$(stat -c %s "$f"); SHA=$(sha256sum "$f" | cut -d' ' -f1)
+          if jq -e --arg h "$SHA" '.files[] | select(.path == "cell_coverage.bin" and .sha256 == $h)' "/tmp/m/$REGION.json" >/dev/null; then
+            echo "$REGION: unchanged"; exit 0
+          fi
+          cp "$f" "/tmp/$ASSET"
+          gh release upload "$TAG" "/tmp/$ASSET" --clobber
+          # Then the manifest, so a phone never sees a checksum for a file that isn't there yet.
+          AS_OF=$(jq -r .as_of listing.json)
+          jq --arg p cell_coverage.bin --argjson s "$SIZE" --arg h "$SHA" --arg a "$ASSET" --arg d "$AS_OF" \
+            '.files = ([.files[] | select(.path != $p)] + [{path: $p, size: $s, sha256: $h, parts: [$a], unzip: false}])
+             | .bytes = (.files | map(.size) | add) | .coverage_as_of = $d' \
+            "/tmp/m/$REGION.json" > "/tmp/$REGION.json"
+          gh release upload "$TAG" "/tmp/$REGION.json" --clobber
+          echo "$REGION: coverage as of $AS_OF published ($SIZE bytes)"

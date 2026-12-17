@@ -24,6 +24,14 @@ ever seen in the state, with the dates it was first and last seen, and keep came
 OpenStreetMap, so the app can switch to them if the live list is ever lost (Settings → Preferences → License plate
 cameras). If a state's live count suddenly drops by more than 30%, the workflow keeps the old list in the map pack.
 
+`cell_coverage.bin` says where AT&T, Verizon, T-Mobile and UScellular phones get a signal in a moving
+vehicle, on a grid of about 200 m squares over the state, from the FCC National Broadband Map (each
+carrier's own 4G LTE and 5G coverage filings, H3 hexagons; `scripts/build_coverage.py`). The app uses it to
+warn about dead zones on a planned route. It's built by the **Cell coverage** workflow (monthly, and
+Actions → Cell coverage → Run workflow), which needs a free FCC API sign-in saved as the repository
+secrets `FCC_USERNAME` and `FCC_API_TOKEN` (made at https://broadbandmap.fcc.gov, Manage API Access).
+Try it without the FCC: see the local test usage at the top of the script.
+
 `valhalla_tiles.tar` is the offline routing graph. When every state is built, the workflow builds one
 graph for the whole country and cuts it into a piece per state (`scripts/cut_routing.py`), so the
 pieces fit together: the app joins the states it has downloaded and gives directions across state lines.
@@ -41,3 +49,4 @@ Map data © OpenStreetMap contributors, available under the
 Fonts: Noto Sans (SIL Open Font License).
 Crash data: NHTSA Fatality Analysis Reporting System (public domain, US government work);
 Virginia Department of Transportation crash data.
+Cell coverage: FCC National Broadband Map (public domain, US government work); carriers' own filings, not drive tests.

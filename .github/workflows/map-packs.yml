@@ -16,6 +16,9 @@ name: Map packs
 #                         plus VDOT for Virginia). Also refreshed on its own each year by crash-hotspots.yml.
 #   alpr_cameras.json   - license plate reader cameras (OpenStreetMap surveillance:type=ALPR, as DeFlock maps;
 #                         scripts/build_cameras.py). Also refreshed on its own each week by alpr-cameras.yml.
+#   cell_coverage.bin   - where each carrier's phones get a signal in a moving vehicle (FCC National Broadband
+#                         Map; scripts/build_coverage.py). Built only by cell-coverage.yml (it needs an FCC
+#                         sign-in); a map build keeps the published file.
 #   assets.zip          - fonts and map icons (Protomaps basemaps-assets) plus pack.json
 # The list of states is states.json.
 # Run it from the Actions tab: Map packs -> Run workflow, with "all" or a list like "virginia,north-carolina".
@@ -219,6 +222,18 @@ jobs:
           fi
           test -f pack/crash_hotspots.json && jq '.hotspots | length' pack/crash_hotspots.json || true
 
+      - name: Cell coverage (kept from the published pack)
+        continue-on-error: true
+        run: |
+          # Made by the Cell coverage workflow, not here; keep it so this build doesn't drop it.
+          if gh release download "pack-$REGION" -p "$REGION-cell-coverage.bin" -D /tmp/oldcov 2>/dev/null; then
+            cp "/tmp/oldcov/$REGION-cell-coverage.bin" pack/cell_coverage.bin
+            gh release download "pack-$REGION" -p "$REGION.json" -O /tmp/oldcov/manifest.json --clobber 2>/dev/null \
+              && jq -c '{coverage_as_of} | with_entries(select(.value != null))' /tmp/oldcov/manifest.json > /tmp/keep-coverage.json || true
+          else
+            echo "No cell coverage published for this state yet."
+          fi
+
       - name: Routing tiles (Valhalla 3.9.2)
         run: |
           # A state that has its piece of the nationwide graph keeps it: the run for all states replaces every
@@ -266,7 +281,7 @@ jobs:
 
           # Split anything over the part size, and describe it all in the manifest.
           FILES='[]'
-          for f in map.pmtiles valhalla_tiles.tar search.sqlite crash_hotspots.json alpr_cameras.json assets.zip; do
+          for f in map.pmtiles valhalla_tiles.tar search.sqlite crash_hotspots.json alpr_cameras.json cell_coverage.bin assets.zip; do
             [ -f "pack/$f" ] || continue
             SIZE=$(stat -c %s "pack/$f"); SHA=$(sha256sum "pack/$f" | cut -d' ' -f1)
             BASE="$REGION-${f//_/-}"
@@ -287,7 +302,8 @@ jobs:
             FILES=$(echo "$FILES" | jq -c --slurpfile o /tmp/keep-routing.json '. + [$o[0].files[] | select(.path == "valhalla_tiles.tar")]')
             RB=$(jq -c 'if .routing_build then {routing_build} else {} end' /tmp/keep-routing.json)
           fi
-          jq --argjson files "$FILES" --argjson rb "$RB" '. + {files: $files, bytes: ($files | map(.size) | add)} + $rb' /tmp/pack.json > "out/$REGION.json"
+          COV=$(cat /tmp/keep-coverage.json 2>/dev/null || echo '{}')
+          jq --argjson files "$FILES" --argjson rb "$RB" --argjson cov "$COV" '. + {files: $files, bytes: ($files | map(.size) | add)} + $rb + $cov' /tmp/pack.json > "out/$REGION.json"
           cat "out/$REGION.json"
           ls -lh out
 
