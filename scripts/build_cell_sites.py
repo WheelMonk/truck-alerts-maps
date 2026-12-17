@@ -17,18 +17,21 @@ How cells become sites:
      placed at the samples-weighted average.
   3. Sites of different carriers within SHARED_TOWER_M are one tower (shared towers are common),
      listing every carrier on it.
-  4. Each tower goes into every state whose Geofabrik outline (.poly) holds it. The outlines
-     overlap a little at borders, so a border tower can be in two states; the app drops repeats by id.
+  4. Each tower goes into the state whose outline holds it. Outlines come from the US Census
+     cartographic boundary file (one small download for every state), or from <slug>.poly files in
+     --polys when given. A tower just past a state line belongs to the neighbouring state; the app
+     loads every installed state at once, so that's fine.
 
 Usage:
-  build_cell_sites.py --states virginia,maryland --polys work/ --out out/ [--work work/]
-  build_cell_sites.py --states all --polys work/ --out out/
+  build_cell_sites.py --states virginia,maryland --out out/ [--work work/] [--polys dir/]
+  build_cell_sites.py --states all --out out/
   build_cell_sites.py --csv 310.csv.gz,311.csv.gz ...    (local test: use these instead of downloading)
 Writes out/<slug>.json for each state. Python standard library only.
 """
 import argparse
 import csv
 import gzip
+import struct
 import json
 import math
 import os
@@ -36,12 +39,17 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import zipfile
 
 
 MCCS = ["310", "311", "312", "313", "314", "315", "316"]
 URLS = [
     "https://opencellid.org/ocid/downloads?token={t}&type=mcc&file={m}.csv.gz",
     "https://opencellid.org/downloads.php?token={t}&type=mcc&file={m}.csv.gz",
+]
+CENSUS_URLS = [
+    "https://www2.census.gov/geo/tiger/GENZ2024/shp/cb_2024_us_state_5m.zip",
+    "https://www2.census.gov/geo/tiger/GENZ2023/shp/cb_2023_us_state_5m.zip",
 ]
 UA = "TruckAlertsMaps/1.0 (5G site builder; github.com/WheelMonk/truck-alerts-maps)"
 SAME_SITE_M = 150.0
@@ -210,6 +218,78 @@ def read_poly(path):
     return rings
 
 
+def fetch(urls, path, tries=4):
+    """First of urls that downloads, saved to path (cached)."""
+    if os.path.exists(path) and os.path.getsize(path) > 0:
+        return path
+    last = None
+    for url in urls:
+        for i in range(tries):
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": UA})
+                with urllib.request.urlopen(req, timeout=300) as r:
+                    data = r.read()
+                with open(path + ".tmp", "wb") as f:
+                    f.write(data)
+                os.replace(path + ".tmp", path)
+                return path
+            except urllib.error.HTTPError as e:
+                last = e
+                if e.code == 404:
+                    break
+            except Exception as e:  # noqa: BLE001 - network hiccups: retry
+                last = e
+            time.sleep(15 * (i + 1))
+    raise RuntimeError(f"download failed: {last}")
+
+
+def read_dbf(data):
+    """dBase table -> list of {field: text}."""
+    n, hlen, rlen = struct.unpack("<xxxxIHH", data[:12])
+    fields, off = [], 32
+    while data[off] != 0x0D:
+        name = data[off:off + 11].split(b"\0")[0].decode("latin-1")
+        fields.append((name, data[off + 16]))
+        off += 32
+    rows = []
+    for r in range(n):
+        rec = data[hlen + r * rlen: hlen + (r + 1) * rlen]
+        pos, row = 1, {}
+        for name, size in fields:
+            row[name] = rec[pos:pos + size].decode("latin-1").strip()
+            pos += size
+        rows.append(row)
+    return rows
+
+
+def read_shp_polygons(data):
+    """Shapefile polygons -> list (one per record) of rings [(lon, lat), ...]."""
+    out, off = [], 100
+    while off + 8 <= len(data):
+        _, words = struct.unpack(">ii", data[off:off + 8])
+        body = data[off + 8: off + 8 + words * 2]
+        off += 8 + words * 2
+        rings = []
+        if struct.unpack("<i", body[:4])[0] in (5, 15, 25):
+            nparts, npoints = struct.unpack("<ii", body[36:44])
+            parts = list(struct.unpack(f"<{nparts}i", body[44:44 + 4 * nparts])) + [npoints]
+            base = 44 + 4 * nparts
+            pts = struct.unpack(f"<{2 * npoints}d", body[base:base + 16 * npoints])
+            for a, b in zip(parts, parts[1:]):
+                rings.append([(pts[2 * k], pts[2 * k + 1]) for k in range(a, b)])
+        out.append(rings)
+    return out
+
+
+def census_outlines(work):
+    """State name -> rings, from the Census cartographic boundary shapefile."""
+    z = zipfile.ZipFile(fetch(CENSUS_URLS, os.path.join(work, "census-states.zip")))
+    shp = next(n for n in z.namelist() if n.endswith(".shp"))
+    dbf = next(n for n in z.namelist() if n.endswith(".dbf"))
+    names = [r.get("NAME", "") for r in read_dbf(z.read(dbf))]
+    return dict(zip(names, read_shp_polygons(z.read(shp))))
+
+
 def inside(rings, lon, lat):
     """Even-odd point-in-polygon over every ring (holes included)."""
     hit = False
@@ -243,7 +323,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--states", default="all")
     ap.add_argument("--states-file", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "states.json"))
-    ap.add_argument("--polys", required=True, help="folder holding <slug>.poly for each state")
+    ap.add_argument("--polys", help="folder holding <slug>.poly outlines (default: US Census state outlines)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--work", default="work")
     ap.add_argument("--csv", help="comma-separated local OpenCelliD CSV(.gz) files instead of downloading")
@@ -271,12 +351,16 @@ def main():
     towers = sites(cells)
     log(f"{len(towers):,} 5G towers")
 
+    census = None if a.polys else census_outlines(a.work)
     for s in states:
-        poly = os.path.join(a.polys, f"{s['slug']}.poly")
-        if not os.path.exists(poly):
+        if census is not None:
+            rings = census.get(s["name"])
+        else:
+            poly = os.path.join(a.polys, f"{s['slug']}.poly")
+            rings = read_poly(poly) if os.path.exists(poly) else None
+        if not rings:
             log(f"{s['slug']}: no outline, skipped")
             continue
-        rings = read_poly(poly)
         x0, y0, x1, y1 = bbox(rings)
         mine = [t for t in towers if x0 <= t["lon"] <= x1 and y0 <= t["lat"] <= y1 and inside(rings, t["lon"], t["lat"])]
         with open(os.path.join(a.out, f"{s['slug']}.json"), "w") as f:

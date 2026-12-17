@@ -4,6 +4,7 @@ name: 5G sites
 # without rebuilding the maps. The app uses it for mmWave tower alerts: no public list says which
 # towers carry mmWave, so these count as "possible" and the phone confirms the real ones itself.
 # Source: OpenCelliD (https://opencellid.org), CC BY-SA 4.0; see scripts/build_cell_sites.py.
+# State outlines come from the US Census (one small file), not Geofabrik, which often refuses connections.
 # Runs monthly and only uploads states whose file changed.
 #
 # Needs a free OpenCelliD API token, saved as a repository secret (Settings -> Secrets and variables -> Actions):
@@ -35,27 +36,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: State outlines (Geofabrik .poly)
-        env:
-          WANT: ${{ inputs.states || 'all' }}
-        run: |
-          mkdir -p work/polys
-          jq -r --arg w "$WANT" '.states[] | select($w == "all" or (.slug as $s | $w | split(",") | map(gsub(" "; "")) | index($s) != null)) | "\(.slug) \(.geofabrik)"' states.json |
-          while read -r SLUG GF; do
-            # Small files, fetched one at a time with long retries: Geofabrik refuses connections when busy.
-            for i in 1 2 3 4 5 6; do
-              curl -sfL --retry 4 --retry-delay 20 --retry-all-errors "https://download.geofabrik.de/$GF.poly" -o "work/polys/$SLUG.poly" && break
-              echo "$SLUG: outline download failed (try $i), waiting"; sleep $((30 * i))
-            done
-            test -s "work/polys/$SLUG.poly" || echo "::warning::$SLUG: no outline, skipped"
-            sleep 1
-          done
-
       - name: Build 5G site lists
         env:
           WANT: ${{ inputs.states || 'all' }}
           OPENCELLID_TOKEN: ${{ secrets.OPENCELLID_TOKEN }}
-        run: python3 scripts/build_cell_sites.py --states "$WANT" --polys work/polys --out sites --work work
+        run: python3 scripts/build_cell_sites.py --states "$WANT" --out sites --work work
 
       - name: Add them to the published map packs
         run: |
