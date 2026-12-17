@@ -8,9 +8,12 @@ Each report is a GitHub issue labelled "mmwave-report" whose body holds one JSON
   * kind is "cell" (the phone named an mmWave cell) or "area" (5G+ with wide carriers; see the app's
     MmWaveSignal), seen is how many times that phone saw it.
 
-The master file (release "mmwave-master", asset mmwave-towers.json):
-    {"format": 1, "updated": "2026-12-17", "towers": [
-        {"id": "m311480-37.54010--77.43020", "lat": .., "lon": .., "c": "Verizon", "phones": 3, "reports": 5}]}
+Two files come out (release "mmwave-master"):
+  * mmwave-towers.json.gz, what phones download, kept small (about 45 bytes a tower before gzip):
+        {"format": 2, "updated": "2026-12-17", "towers": [[37.5401, -77.4302, "311480", 0, 3], ...]}
+    each tower is [lat, lon, carrier code, 0 = named cell / 1 = 5G+ area, number of phones].
+  * mmwave-state.json, only for this script: every tower with its report count and the phone ids
+    that reported it, so the next run can keep counting phones once each. Phones never download it.
 A report point joins an existing tower of the same carrier within SAME_TOWER_M (cell) or
 AREA_MERGE_M (area); the tower moves to the average of its reports. "phones" counts different
 install ids, so one phone repeating itself can't make a tower look busier.
@@ -19,7 +22,8 @@ Checks before anything is merged: valid JSON, US box, known 6-digit carrier code
 MAX_POINTS points per report and MAX_REPORTS_PER_PHONE reports per phone per run.
 
 Usage:
-  mmwave_master.py --master old.json --issues issues.json --out new.json --done done.txt
+  mmwave_master.py --state state.json --issues issues.json --out towers.json --done done.txt
+    (state.json is read, then rewritten with the new state)
     issues.json: [{"number": 12, "body": "..."}] (from gh api). done.txt gets the issue numbers handled
     (merged or rejected) with a short reason each, for the workflow to close them.
 Python standard library only.
@@ -110,47 +114,51 @@ def merge(towers, phone, pts):
         best["lat"] = (best["lat"] * n + p["lat"]) / (n + 1)
         best["lon"] = (best["lon"] * n + p["lon"]) / (n + 1)
         best["n"] += 1
-        if phone not in best["phones"]:
+        if phone not in best["phones"] and len(best["phones"]) < MAX_PHONE_IDS:
             best["phones"].append(phone)
         if p["kind"] == "cell":
             best["kind"] = "cell"  # a named cell beats an area guess
     return added
 
 
-def load_master(path):
+MAX_PHONE_IDS = 50  # per tower in the state file; past that the phone count just stops growing
+
+
+def load_state(path):
     try:
         m = json.load(open(path))
     except (OSError, json.JSONDecodeError):
         return []
-    out = []
-    for t in m.get("towers", []):
-        # Phone ids are kept (hashed already by the app), so counts stay right across runs.
-        out.append({"lat": t["lat"], "lon": t["lon"], "plmn": t["plmn"], "n": t.get("reports", 1),
-                    "phones": list(t.get("_p", [])), "kind": t.get("kind", "cell")})
-    return out
+    return [{"lat": t["lat"], "lon": t["lon"], "plmn": t["plmn"], "n": t.get("n", 1),
+             "phones": list(t.get("phones", [])), "kind": t.get("kind", "cell")} for t in m.get("towers", [])]
 
 
-def document(towers):
-    out = []
-    for t in sorted(towers, key=lambda t: (round(t["lat"], 5), round(t["lon"], 5))):
-        lat, lon = round(t["lat"], 5), round(t["lon"], 5)
-        out.append({"id": f"m{t['plmn']}-{lat:.4f}-{lon:.4f}", "lat": lat, "lon": lon, "plmn": t["plmn"],
-                    "c": CARRIER_OF.get(t["plmn"], ""), "kind": t["kind"], "phones": len(t["phones"]),
-                    "reports": t["n"], "_p": sorted(t["phones"])[:50]})
-    return {"format": 1, "updated": datetime.date.today().isoformat(),
-            "note": "mmWave towers found by Truck Alerts phones. Positions rounded to about 10 m.",
-            "towers": out}
+def ordered(towers):
+    return sorted(towers, key=lambda t: (round(t["lat"], 4), round(t["lon"], 4)))
+
+
+def state_document(towers):
+    return {"format": 1, "towers": [dict(t, lat=round(t["lat"], 6), lon=round(t["lon"], 6),
+                                         phones=sorted(t["phones"])[:MAX_PHONE_IDS]) for t in ordered(towers)]}
+
+
+def public_document(towers):
+    rows = [[round(t["lat"], 4), round(t["lon"], 4), t["plmn"], 0 if t["kind"] == "cell" else 1, len(t["phones"])]
+            for t in ordered(towers)]
+    return {"format": 2, "updated": datetime.date.today().isoformat(),
+            "note": "mmWave towers found by Truck Alerts phones: [lat, lon, carrier code, 0 cell / 1 5G+ area, phones].",
+            "towers": rows}
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--master", required=True)
+    ap.add_argument("--state", required=True)
     ap.add_argument("--issues", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--done", required=True)
     a = ap.parse_args()
 
-    towers = load_master(a.master)
+    towers = load_state(a.state)
     before = len(towers)
     per_phone = {}
     done = []
@@ -167,7 +175,9 @@ def main():
         added = merge(towers, phone, pts)
         done.append(f"{issue['number']} merged: {len(pts)} points, {added} new towers")
     with open(a.out, "w") as f:
-        json.dump(document(towers), f, separators=(",", ":"))
+        json.dump(public_document(towers), f, separators=(",", ":"))
+    with open(a.state, "w") as f:
+        json.dump(state_document(towers), f, separators=(",", ":"))
     with open(a.done, "w") as f:
         f.write("\n".join(done) + ("\n" if done else ""))
     print(f"{before} -> {len(towers)} towers; {len(done)} reports handled", file=sys.stderr)

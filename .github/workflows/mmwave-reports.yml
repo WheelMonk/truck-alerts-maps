@@ -1,10 +1,11 @@
 name: mmWave reports
 
 # Turns mmWave tower reports from the app (issues labelled "mmwave-report") into the master
-# tower file every phone downloads: release "mmwave-master", asset mmwave-towers.json.
+# tower file every phone downloads: release "mmwave-master", asset mmwave-towers.json.gz (small;
+# phone ids that keep counts honest live in mmwave-state.json, which phones never download).
 # Each report is checked and merged by scripts/mmwave_master.py, then its issue is closed with
 # a one-line result. Runs nightly; run it by hand any time from the Actions tab.
-# To drop a bad tower, edit mmwave-towers.json in the release (or delete the asset to start over).
+# To drop a bad tower, edit mmwave-state.json in the release and re-run (or delete it to start over).
 
 on:
   workflow_dispatch:
@@ -42,13 +43,15 @@ jobs:
       - name: Merge into the master file
         run: |
           gh release view mmwave-master >/dev/null 2>&1 || gh release create mmwave-master --title "mmWave towers (shared)" \
-            --notes "mmWave towers found by Truck Alerts phones, merged nightly from app reports. The app downloads mmwave-towers.json by itself."
-          gh release download mmwave-master -p mmwave-towers.json -O old.json 2>/dev/null || echo '{}' > old.json
-          python3 scripts/mmwave_master.py --master old.json --issues issues.json --out mmwave-towers.json --done done.txt
-          if [ "$(jq length issues.json)" != 0 ] || [ ! -s old.json ] || ! jq -e '.towers' old.json >/dev/null; then
-            gh release upload mmwave-master mmwave-towers.json --clobber
-          fi
-          echo "$(jq '.towers | length' mmwave-towers.json) towers in the master file"
+            --notes "mmWave towers found by Truck Alerts phones, merged nightly from app reports. The app downloads mmwave-towers.json.gz by itself."
+          gh release download mmwave-master -p mmwave-state.json -O state.json 2>/dev/null || echo '{}' > state.json
+          python3 scripts/mmwave_master.py --state state.json --issues issues.json --out mmwave-towers.json --done done.txt
+          gzip -9 -n -k mmwave-towers.json
+          # State first, then the phone file, so a failed run never leaves a phone file the state doesn't know.
+          cp state.json mmwave-state.json
+          gh release upload mmwave-master mmwave-state.json --clobber
+          gh release upload mmwave-master mmwave-towers.json.gz --clobber
+          echo "$(jq '.towers | length' mmwave-towers.json) towers, $(stat -c %s mmwave-towers.json.gz) bytes gzipped"
 
       - name: Close handled reports
         run: |

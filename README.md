@@ -42,8 +42,8 @@ saved as the repository secret `OPENCELLID_TOKEN`.
 
 **Shared mmWave towers:** phones that confirm mmWave towers report them as issues labelled `mmwave-report`
 (tower spots rounded to about 10 m, a random id per phone, no times or routes). The **mmWave reports** workflow
-checks and merges them nightly (`scripts/mmwave_master.py`) into `mmwave-towers.json` in the `mmwave-master` release,
-which every phone downloads, and closes each issue with the result.
+checks and merges them nightly (`scripts/mmwave_master.py`) into `mmwave-towers.json.gz` (about 45 bytes a tower before gzip) in the `mmwave-master` release,
+which every phone downloads, and closes each issue with the result. Phone ids stay in `mmwave-state.json`, which only the workflow reads.
 
 `valhalla_tiles.tar` is the offline routing graph. When every state is built, the workflow builds one
 graph for the whole country and cuts it into a piece per state (`scripts/cut_routing.py`), so the
