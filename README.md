@@ -32,6 +32,14 @@ Actions → Cell coverage → Run workflow), which needs a free FCC API sign-in 
 secrets `FCC_USERNAME` and `FCC_API_TOKEN` (made at https://broadbandmap.fcc.gov, Manage API Access).
 Try it without the FCC: see the local test usage at the top of the script.
 
+`5g_sites.json` lists 5G cell sites for the app's mmWave tower alerts, built by `scripts/build_cell_sites.py`
+from [OpenCelliD](https://opencellid.org) (crowd-sourced cell positions). No public list says which towers carry
+mmWave radios, so the app treats these as "possible" and confirms real mmWave towers with the phone's own radio.
+Each cell's position is an average of where phones heard it, so a site can be a few hundred meters off. A carrier's
+cells within 150 m are one site, and sites of different carriers within 50 m are one shared tower. Built by the
+**5G sites** workflow (monthly, and Actions → 5G sites → Run workflow), which needs a free OpenCelliD API token
+saved as the repository secret `OPENCELLID_TOKEN`.
+
 `valhalla_tiles.tar` is the offline routing graph. When every state is built, the workflow builds one
 graph for the whole country and cuts it into a piece per state (`scripts/cut_routing.py`), so the
 pieces fit together: the app joins the states it has downloaded and gives directions across state lines.
@@ -50,3 +58,4 @@ Fonts: Noto Sans (SIL Open Font License).
 Crash data: NHTSA Fatality Analysis Reporting System (public domain, US government work);
 Virginia Department of Transportation crash data.
 Cell coverage: FCC National Broadband Map (public domain, US government work); carriers' own filings, not drive tests.
+5G sites: OpenCelliD (opencellid.org), licensed under CC BY-SA 4.0.

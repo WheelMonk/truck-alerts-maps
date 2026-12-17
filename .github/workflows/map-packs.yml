@@ -19,6 +19,8 @@ name: Map packs
 #   cell_coverage.bin   - where each carrier's phones get a signal in a moving vehicle (FCC National Broadband
 #                         Map; scripts/build_coverage.py). Built only by cell-coverage.yml (it needs an FCC
 #                         sign-in); a map build keeps the published file.
+#   5g_sites.json       - 5G cell sites for mmWave tower alerts (OpenCelliD, CC BY-SA 4.0; scripts/build_cell_sites.py).
+#                         Built only by cell-sites.yml (it needs an OpenCelliD token); a map build keeps the published file.
 #   assets.zip          - fonts and map icons (Protomaps basemaps-assets) plus pack.json
 # The list of states is states.json.
 # Run it from the Actions tab: Map packs -> Run workflow, with "all" or a list like "virginia,north-carolina".
@@ -234,6 +236,16 @@ jobs:
             echo "No cell coverage published for this state yet."
           fi
 
+      - name: 5G sites (kept from the published pack)
+        continue-on-error: true
+        run: |
+          # Made by the 5G sites workflow, not here; keep it so this build doesn't drop it.
+          if gh release download "pack-$REGION" -p "$REGION-5g-sites.json" -D /tmp/oldsites 2>/dev/null; then
+            cp "/tmp/oldsites/$REGION-5g-sites.json" pack/5g_sites.json
+          else
+            echo "No 5G sites published for this state yet."
+          fi
+
       - name: Routing tiles (Valhalla 3.9.2)
         run: |
           # A state that has its piece of the nationwide graph keeps it: the run for all states replaces every
@@ -281,7 +293,7 @@ jobs:
 
           # Split anything over the part size, and describe it all in the manifest.
           FILES='[]'
-          for f in map.pmtiles valhalla_tiles.tar search.sqlite crash_hotspots.json alpr_cameras.json cell_coverage.bin assets.zip; do
+          for f in map.pmtiles valhalla_tiles.tar search.sqlite crash_hotspots.json alpr_cameras.json cell_coverage.bin 5g_sites.json assets.zip; do
             [ -f "pack/$f" ] || continue
             SIZE=$(stat -c %s "pack/$f"); SHA=$(sha256sum "pack/$f" | cut -d' ' -f1)
             BASE="$REGION-${f//_/-}"
