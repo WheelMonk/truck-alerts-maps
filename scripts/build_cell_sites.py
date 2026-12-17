@@ -43,6 +43,7 @@ import zipfile
 
 
 MCCS = ["310", "311", "312", "313", "314", "315", "316"]
+REQUIRED_MCCS = {"310", "311"}
 URLS = [
     "https://opencellid.org/ocid/downloads?token={t}&type=mcc&file={m}.csv.gz",
     "https://opencellid.org/downloads.php?token={t}&type=mcc&file={m}.csv.gz",
@@ -107,6 +108,8 @@ def download(mcc, token, work, tries=4):
             except Exception as e:  # noqa: BLE001 - network hiccups: retry
                 last = e
             time.sleep(20 * (i + 1))
+            if mcc not in REQUIRED_MCCS:
+                break  # optional file: one try per address
     raise RuntimeError(f"MCC {mcc}: download failed: {last}")
 
 
@@ -345,7 +348,18 @@ def main():
         token = os.environ.get("OPENCELLID_TOKEN", "").strip()
         if not token:
             sys.exit("OPENCELLID_TOKEN is not set (free token from opencellid.org; save it as a repository secret)")
-        paths = [p for p in (download(m, token, a.work) for m in MCCS) if p]
+        paths = []
+        for m in MCCS:
+            try:
+                p = download(m, token, a.work)
+            except RuntimeError as e:
+                # 310 and 311 hold nearly every US cell; the small ones are optional (316 has no file).
+                if m in REQUIRED_MCCS:
+                    raise
+                log(f"skipped: {e}")
+                continue
+            if p:
+                paths.append(p)
     cells = read_cells(paths)
     log(f"{len(cells):,} 5G cells")
     towers = sites(cells)
