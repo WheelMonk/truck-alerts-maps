@@ -1,0 +1,91 @@
+name: Elevation
+
+# Adds elevation.zip (ground height, about every 90 m) to each published state map pack, without
+# rebuilding the maps. The app uses it for the elevation report on a planned route (climb, descent,
+# steepest grades, a height chart) and to estimate how the hills change the truck's mpg on that route.
+# Source: Terrain Tiles (AWS Open Data, "skadi" 1-degree tiles from SRTM and USGS 3DEP); see
+# scripts/build_elevation.py. The ground doesn't change, so this runs only when started by hand
+# (Actions -> Elevation -> Run workflow, with "all" or a list like "virginia,maryland"); map builds keep the file.
+# Don't run it while a Map packs run is publishing: both rewrite the <state>.json manifests.
+
+on:
+  workflow_dispatch:
+    inputs:
+      states:
+        description: "States: all, or slugs separated by commas"
+        default: all
+
+permissions:
+  contents: write
+
+concurrency:
+  group: elevation
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: pick
+        env:
+          WANT: ${{ inputs.states || 'all' }}
+        run: |
+          if [ "$WANT" = all ]; then
+            M=$(jq -c '[.states[] | {slug, geofabrik, bbox}]' states.json)
+          else
+            M=$(jq -c --arg w "$WANT" '($w | gsub(" "; "") | split(",")) as $s | [.states[] | select(.slug as $x | $s | index($x)) | {slug, geofabrik, bbox}]' states.json)
+          fi
+          test "$(echo "$M" | jq length)" -gt 0 || { echo "No states matched '$WANT'"; exit 1; }
+          echo "matrix={\"state\":$M}" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REGION: ${{ matrix.state.slug }}
+      GEOFABRIK: ${{ matrix.state.geofabrik }}
+      BBOX: ${{ matrix.state.bbox }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -q numpy
+
+      - name: Build the elevation file
+        run: |
+          mkdir -p work
+          if ! gh release view "pack-$REGION" >/dev/null 2>&1; then
+            echo "$REGION: no map pack published yet, skipped"; touch work/skip; exit 0
+          fi
+          # The state's outline picks the 1-degree tiles; the bounding box from states.json is the fallback.
+          if curl -sfL --retry 8 --retry-delay 30 --retry-all-errors "https://download.geofabrik.de/$GEOFABRIK.poly" -o "work/$REGION.poly"; then
+            python3 scripts/build_elevation.py --poly "work/$REGION.poly" --out work/elevation.zip
+          elif [ -n "$BBOX" ]; then
+            python3 scripts/build_elevation.py --bbox="$BBOX" --out work/elevation.zip
+          else
+            echo "::error::Couldn't get the $REGION outline from Geofabrik"; exit 1
+          fi
+
+      - name: Add it to the published map pack
+        run: |
+          [ -f work/skip ] && exit 0
+          f=work/elevation.zip; TAG="pack-$REGION"; ASSET="$REGION-elevation.zip"
+          mkdir -p /tmp/m
+          gh release download "$TAG" -p "$REGION.json" -D /tmp/m
+          SIZE=$(stat -c %s "$f"); SHA=$(sha256sum "$f" | cut -d' ' -f1)
+          cp "$f" "/tmp/$ASSET"
+          gh release upload "$TAG" "/tmp/$ASSET" --clobber
+          # Then the manifest, so a phone never sees a checksum for a file that isn't there yet.
+          # unzip false: the app reads tiles straight out of the zip.
+          jq --arg p elevation.zip --argjson s "$SIZE" --arg h "$SHA" --arg a "$ASSET" \
+            '.files = ([.files[] | select(.path != $p)] + [{path: $p, size: $s, sha256: $h, parts: [$a], unzip: false}])
+             | .bytes = (.files | map(.size) | add)' \
+            "/tmp/m/$REGION.json" > "/tmp/$REGION.json"
+          gh release upload "$TAG" "/tmp/$REGION.json" --clobber
+          echo "$REGION: elevation published ($((SIZE / 1048576)) MB)"
