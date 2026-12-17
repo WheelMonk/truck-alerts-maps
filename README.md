@@ -19,6 +19,11 @@ from each state's extract during a map build, and refreshed every week (from fre
 **ALPR cameras** workflow (Actions → ALPR cameras → Run workflow), without rebuilding the maps.
 Each camera keeps its position, the way it faces, operator and maker.
 
+**Backup:** the same workflow keeps `<state>-alpr-backup.json` files in the `alpr-backup` release. They hold every camera
+ever seen in the state, with the dates it was first and last seen, and keep cameras even after they disappear from
+OpenStreetMap, so the app can switch to them if the live list is ever lost (Settings → Preferences → License plate
+cameras). If a state's live count suddenly drops by more than 30%, the workflow keeps the old list in the map pack.
+
 `cell_coverage.bin` says where AT&T, Verizon, T-Mobile and UScellular phones get a signal in a moving
 vehicle, on a grid of about 200 m squares over the state, from the FCC National Broadband Map (each
 carrier's own 4G LTE and 5G coverage filings, H3 hexagons; `scripts/build_coverage.py`). The app uses it to
