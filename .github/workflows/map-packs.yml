@@ -339,6 +339,7 @@ jobs:
       - name: Road data for every state
         run: |
           # A state whose build failed still needs its roads, or the graph has a hole. Try once more here.
+          mkdir -p "$W/in"
           for PAIR in $(echo "$STATES" | jq -r '.state[] | "\(.slug)=\(.geofabrik)"'); do
             SLUG=${PAIR%%=*}; GEO=${PAIR#*=}
             [ -f "$W/in/$SLUG.osm.pbf" ] && [ -f "$W/in/$SLUG.poly" ] && continue
