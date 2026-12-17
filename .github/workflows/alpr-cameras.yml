@@ -40,6 +40,12 @@ jobs:
           fi
           test "$(echo "$M" | jq length)" -gt 0 || { echo "No states matched '$WANT'"; exit 1; }
           echo "matrix={\"state\":$M}" >> "$GITHUB_OUTPUT"
+      - name: Backup release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view alpr-backup >/dev/null 2>&1 || gh release create alpr-backup --title "License plate camera backup" \
+            --notes "Every OpenStreetMap surveillance:type=ALPR camera seen since the backup began, one file per state (<state>-alpr-backup.json), kept even after a camera disappears from OpenStreetMap. Updated weekly by the ALPR cameras workflow. Data (c) OpenStreetMap contributors, ODbL."
 
   refresh:
     needs: plan
@@ -70,12 +76,27 @@ jobs:
           osmium export work/alpr.osm.pbf -f geojsonseq -a type,id -o work/alpr.geojsonseq --overwrite
           python3 scripts/build_cameras.py --geojsonseq work/alpr.geojsonseq --out work/alpr_cameras.json
 
+      # The backup keeps every camera ever seen, so the app can switch to it if the live list is lost.
+      - name: Update the backup
+        run: |
+          B="$REGION-alpr-backup.json"
+          gh release download alpr-backup -p "$B" -O /tmp/old-backup.json --clobber 2>/dev/null || rm -f /tmp/old-backup.json
+          python3 scripts/camera_backup.py --current work/alpr_cameras.json --old /tmp/old-backup.json --out "/tmp/$B"
+          gh release upload alpr-backup "/tmp/$B" --clobber
+
       - name: Add them to the published map pack
         run: |
           f=work/alpr_cameras.json; TAG="pack-$REGION"; ASSET="$REGION-alpr-cameras.json"
           mkdir -p /tmp/m
           if ! gh release download "$TAG" -p "$REGION.json" -D /tmp/m 2>/dev/null; then
             echo "$REGION: no map pack published yet, skipped"; exit 0
+          fi
+          # A sudden big drop (mass deletion from OpenStreetMap) keeps the old list in the pack.
+          if gh release download "$TAG" -p "$ASSET" -O /tmp/prev.json --clobber 2>/dev/null; then
+            OLD=$(jq '.cameras | length' /tmp/prev.json); NEW=$(jq '.cameras | length' "$f")
+            if [ "$OLD" -ge 20 ] && [ $((NEW * 10)) -lt $((OLD * 7)) ]; then
+              echo "::warning::$REGION: cameras dropped from $OLD to $NEW; keeping the published list"; exit 0
+            fi
           fi
           # Compare the cameras only: the file's build time changes every week.
           if gh release download "$TAG" -p "$ASSET" -O /tmp/old.json --clobber 2>/dev/null \
