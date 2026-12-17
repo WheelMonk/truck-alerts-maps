@@ -17,7 +17,11 @@ How cells become sites:
      placed at the samples-weighted average.
   3. Sites of different carriers within SHARED_TOWER_M are one tower (shared towers are common),
      listing every carrier on it.
-  4. Each tower goes into the state whose outline holds it. Outlines come from the US Census
+  4. Towers that look like mmWave small cells get "m": 1 ("more likely"): every cell on them has a
+     short OpenCelliD range (at most SHORT_RANGE_M, where a range is known) and at least
+     DENSE_NEIGHBOURS other 5G towers stand within DENSE_RADIUS_M (mmWave is built in dense
+     downtowns, stadiums and the like). A guess from public data, not a confirmation.
+  5. Each tower goes into the state whose outline holds it. Outlines come from the US Census
      cartographic boundary file (one small download for every state), or from <slug>.poly files in
      --polys when given. A tower just past a state line belongs to the neighbouring state; the app
      loads every installed state at once, so that's fine.
@@ -56,6 +60,9 @@ UA = "TruckAlertsMaps/1.0 (5G site builder; github.com/WheelMonk/truck-alerts-ma
 SAME_SITE_M = 150.0
 SHARED_TOWER_M = 50.0
 MAX_AGE_YEARS = 3
+SHORT_RANGE_M = 400
+DENSE_RADIUS_M = 1000.0
+DENSE_NEIGHBOURS = 3
 US_BBOX = (-180.0, 17.5, -64.0, 72.0)  # lon/lat box around the 50 states + DC (+ Puerto Rico, dropped by outlines)
 
 CARRIERS = {
@@ -114,7 +121,7 @@ def download(mcc, token, work, tries=4):
 
 
 def read_cells(paths, now=None):
-    """NR cells from OpenCelliD CSVs -> list of dicts (plmn, cell, lat, lon, samples)."""
+    """NR cells from OpenCelliD CSVs -> list of dicts (plmn, cell, lat, lon, samples, range)."""
     now = now or time.time()
     oldest = now - MAX_AGE_YEARS * 365.25 * 86400
     out = []
@@ -128,6 +135,7 @@ def read_cells(paths, now=None):
                     lon, lat = float(row[6]), float(row[7])
                     updated = int(row[12] or 0)
                     samples = max(1, int(row[9] or 1))
+                    rng = int(float(row[8] or 0))
                     cell = int(row[4])
                 except ValueError:
                     continue
@@ -135,7 +143,7 @@ def read_cells(paths, now=None):
                     continue
                 if not (US_BBOX[0] <= lon <= US_BBOX[2] and US_BBOX[1] <= lat <= US_BBOX[3]):
                     continue
-                out.append({"plmn": plmn(row[1], row[2]), "cell": cell, "lat": lat, "lon": lon, "samples": samples})
+                out.append({"plmn": plmn(row[1], row[2]), "cell": cell, "lat": lat, "lon": lon, "samples": samples, "range": rng})
     return out
 
 
@@ -185,6 +193,8 @@ def sites(cells):
             "plmn": g[0]["plmn"],
             "first": min(c["cell"] for c in g),
             "cells": len(g),
+            # 0 = OpenCelliD has no range estimate for any of them.
+            "max_range": max(c.get("range", 0) for c in g),
         })
     towers = []
     for g in cluster(per_carrier, SHARED_TOWER_M):
@@ -197,9 +207,32 @@ def sites(cells):
             "lon": round(head["lon"], 5),
             "c": ", ".join(names),
             "n": sum(s["cells"] for s in g),
+            "_short": all(0 < s["max_range"] <= SHORT_RANGE_M for s in g),
         })
+    mark_likely(towers)
     towers.sort(key=lambda t: (t["lat"], t["lon"]))
     return towers
+
+
+def mark_likely(towers):
+    """Sets "m": 1 on short-range towers with enough 5G neighbours (see step 4 above)."""
+    cell_deg = DENSE_RADIUS_M / 111000.0
+    grid = {}
+    for i, t in enumerate(towers):
+        grid.setdefault((int(t["lat"] // cell_deg), int(t["lon"] // cell_deg)), []).append(i)
+    for i, t in enumerate(towers):
+        short = t.pop("_short")
+        if not short:
+            continue
+        gy, gx = int(t["lat"] // cell_deg), int(t["lon"] // cell_deg)
+        near = 0
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                for j in grid.get((gy + dy, gx + dx), ()):
+                    if j != i and dist_m(t["lat"], t["lon"], towers[j]["lat"], towers[j]["lon"]) <= DENSE_RADIUS_M:
+                        near += 1
+        if near >= DENSE_NEIGHBOURS:
+            t["m"] = 1
 
 
 def read_poly(path):
@@ -317,7 +350,7 @@ def document(towers):
     return {
         "format": 1,
         "source": "OpenCelliD (opencellid.org), CC BY-SA 4.0",
-        "note": "5G (NR) sites; positions are averaged from where phones heard each cell. Not every site has mmWave.",
+        "note": "5G (NR) sites; positions are averaged from where phones heard each cell. Not every site has mmWave; m=1 marks short-range sites in dense areas (more likely mmWave).",
         "sites": towers,
     }
 
@@ -363,7 +396,7 @@ def main():
     cells = read_cells(paths)
     log(f"{len(cells):,} 5G cells")
     towers = sites(cells)
-    log(f"{len(towers):,} 5G towers")
+    log(f"{len(towers):,} 5G towers, {sum(1 for t in towers if t.get('m')):,} more likely mmWave")
 
     census = None if a.polys else census_outlines(a.work)
     for s in states:
@@ -379,7 +412,7 @@ def main():
         mine = [t for t in towers if x0 <= t["lon"] <= x1 and y0 <= t["lat"] <= y1 and inside(rings, t["lon"], t["lat"])]
         with open(os.path.join(a.out, f"{s['slug']}.json"), "w") as f:
             json.dump(document(mine), f, separators=(",", ":"))
-        log(f"{s['slug']}: {len(mine):,} towers")
+        log(f"{s['slug']}: {len(mine):,} towers ({sum(1 for t in mine if t.get('m')):,} more likely mmWave)")
 
 
 if __name__ == "__main__":
