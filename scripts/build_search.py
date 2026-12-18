@@ -213,11 +213,13 @@ def build(src, dst):
                 if label:
                     break
         town = None
-        if label and (name or tags.get("brand")):
+        # Many rest areas have no name in OSM; the app's rest area prompts still need them.
+        unnamed_stop = bool(label) and label[0] in ("Rest area", "Travel plaza") and not (name or tags.get("brand"))
+        if label and (name or tags.get("brand") or unnamed_stop):
             town = tags.get("addr:city") or towns.near(lat, lon)
             addr = address_of(tags)
-            detail = ", ".join(x for x in (addr, town) if x)
-            title = name or tags.get("brand")
+            detail = ", ".join(x for x in (addr, f"near {town}" if unnamed_stop and town else town) if x)
+            title = name or tags.get("brand") or label[0]
             add(title, label[0], detail, lat, lon, label[1], [title, *others, label[0], addr, town, tags.get("addr:postcode")])
             continue
 
