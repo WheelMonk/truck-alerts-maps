@@ -77,6 +77,8 @@ ALIASES = {
     ("TN", "Metropolitan Nashville Police Department"): ("place", "Nashville-Davidson metropolitan government (balance)"),
     ("TN", "Nashville Metropolitan"): ("place", "Nashville-Davidson metropolitan government (balance)"),
     ("FL", "Lake Worth"): ("place", "Lake Worth Beach"),
+    ("NC", "Charlotte-Mecklenburg"): ("place", "Charlotte"),
+    ("NJ", "Orange City"): ("cousub", "City of Orange township"),
     ("KY", "Louisville Metro"): ("place", "Louisville/Jefferson County metro government (balance)"),
 }
 
@@ -226,6 +228,8 @@ def match(state, city, places, cousubs):
     if kind == "place" or kind is None:
         if (state, n) in places:
             return places[(state, n)][0]
+    if kind == "cousub":
+        return cousubs[(state, n)][0] if (state, n) in cousubs else None
     if kind is None:
         # "Cheltenham Township", "Brighton Town": county subdivisions first ("Cheltenham township").
         if re.search(r"\s(township|town)$", n):
@@ -296,6 +300,7 @@ def main():
             missing.append(f"{c['state']} {c['city']}")
             continue
         label = ALIASES.get((c["state"], c["city"]), (None, None))[1] or c["city"]
+        label = re.sub(r"^City of (.+) township$", r"\1", label)
         label = re.sub(r"\s+(metropolitan government|metro government|city|consolidated government).*\(balance\)$", "", label)
         label = re.sub(r"^Urban ", "", re.sub(r"\s+(County )?Police Department$", "", label))
         ar = area(f"{c['state'].lower()}-place-{slug(c['city'])}", label, c["state"], "place", rings)
