@@ -52,6 +52,14 @@ and its estimate of how the hills change the truck's mpg. Built by `scripts/buil
 workflow (Actions → Elevation → Run workflow). The ground doesn't change, so it runs only when started by hand;
 map builds keep the file. Try it: `python3 scripts/build_elevation.py --bbox=-81,37,-79,38 --out /tmp/e.zip`.
 
+**Work zones (live):** the **Work zones** workflow runs every hour. It reads every feed in USDOT's
+[WZDx Feed Registry](https://data.transportation.gov/d/69qe-yiui): the work zone feeds that state DOTs, toll roads
+and some cities publish in one shared format. From those it writes `roadwork-<state>.json.gz` (work zones, detours, lane and road
+closures, reduced speeds, start and end times) to the `roadwork-live` release, which phones download for their
+road work alerts. `roadwork-index.json` there lists each feed's status. It isn't part of the map packs, because it
+changes all day. Feeds that need a key you have go in the optional secret `WZDX_FEED_URLS`
+(see `.github/workflows/roadwork.yml`). Try it: `python3 scripts/build_roadwork.py --out /tmp/rw --geojson scripts/testdata/wzdx-sample.geojson`.
+
 `valhalla_tiles.tar` is the offline routing graph. When every state is built, the workflow builds one
 graph for the whole country and cuts it into a piece per state (`scripts/cut_routing.py`), so the
 pieces fit together: the app joins the states it has downloaded and gives directions across state lines.
@@ -72,3 +80,4 @@ Virginia Department of Transportation crash data.
 Cell coverage: FCC National Broadband Map (public domain, US government work); carriers' own filings, not drive tests.
 Elevation: Terrain Tiles on AWS Open Data (Mapzen), from SRTM and USGS 3DEP (public domain, US government work).
 5G sites: OpenCelliD (opencellid.org), licensed under CC BY-SA 4.0.
+Work zones: the state, toll road and city feeds listed in the USDOT WZDx Feed Registry (public agency data).
