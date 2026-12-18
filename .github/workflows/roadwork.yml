@@ -11,7 +11,8 @@ name: Work zones
 # Optional repository secret (Settings -> Secrets and variables -> Actions):
 #   WZDX_FEED_URLS   JSON {"feedname": "full url"}: replaces a registry feed's link (say, one that
 #                    needs your own key, like {"vdot": "https://...workZone.json?token=YOUR_TOKEN"})
-#                    or adds a feed the registry doesn't list.
+#                    or adds a feed the registry doesn't list. A key sent in a header instead:
+#                    {"feedname": {"url": "...", "headers": {"Header-Name": "YOUR_KEY"}}} (url optional).
 #
 # Pushing a claude/** branch that changes the script or this file runs a test build (no publishing).
 # Note: GitHub pauses scheduled workflows in a public repo after 60 days with no commits.

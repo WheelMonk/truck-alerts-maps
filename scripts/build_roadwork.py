@@ -94,11 +94,13 @@ def log(*a):
     print(*a, file=sys.stderr, flush=True)
 
 
-def get(url, timeout=FEED_TIMEOUT_S, tries=2):
+def get(url, timeout=FEED_TIMEOUT_S, tries=2, headers=None):
     last = None
     for i in range(tries):
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/json, application/geo+json, */*"})
+            h = {"User-Agent": UA, "Accept": "application/json, application/geo+json, */*"}
+            h.update(headers or {})
+            req = urllib.request.Request(url, headers=h)
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 data = r.read()
             if data[:2] == b"\x1f\x8b":
@@ -176,16 +178,25 @@ def smarterroads_url(url, registry_url):
 
 
 def apply_overrides(feeds, overrides):
-    """WZDX_FEED_URLS secret: {"feedname": "url"} replaces that feed's url or adds a feed."""
+    """WZDX_FEED_URLS secret: {"feedname": "url"} replaces that feed's url or adds a feed.
+    A feed whose key goes in a header instead: {"feedname": {"url": "...", "headers": {"Name": "key"}}}."""
     by_name = {f["feedname"]: f for f in feeds}
     for name, url in overrides.items():
+        headers = None
+        if isinstance(url, dict):
+            url, headers = url.get("url", ""), url.get("headers") or {}
+            if not url and name in by_name:
+                url = by_name[name]["url"]
         url = url.strip().replace("&amp;", "&")  # links copied from a web page sometimes keep the HTML escape
         url = smarterroads_url(url, by_name.get(name, {}).get("url", ""))
         if name in by_name:
             by_name[name]["url"] = url
             by_name[name]["active"] = True
+            if headers:
+                by_name[name]["headers"] = headers
         else:
-            feeds.append({"feedname": name, "state": "", "org": name, "url": url, "version": "4", "active": True, "needapikey": False})
+            feeds.append({"feedname": name, "state": "", "org": name, "url": url, "version": "4", "active": True,
+                          "needapikey": False, "headers": headers or {}})
     return feeds
 
 
@@ -359,7 +370,7 @@ def read_feed(doc, feed, now):
 
 def fetch_feed(feed, now):
     t0 = time.time()
-    data = get(feed["url"])
+    data = get(feed["url"], headers=feed.get("headers"))
     try:
         doc = json.loads(data)
     except ValueError:
