@@ -1,0 +1,68 @@
+state,kind,name,topic,level,short,detail,source
+CO,place,Denver,rifle,2,Assault weapons banned (city),"Denver bans assault weapons and magazines over 20 rounds (DRMC 38-130), even passing through. Open carry is banned citywide too.",https://en.wikipedia.org/wiki/Gun_laws_in_Colorado
+CO,place,Denver,handgun,2,Open carry banned (city),"Denver bans openly carrying a gun anywhere in the city (DRMC 38-117(b)); concealed carry is banned on city property.",https://en.wikipedia.org/wiki/Gun_laws_in_Colorado
+CO,place,Denver,knife,1,Blades over 3.5 in banned (city),"Denver bans carrying knives with blades over 3.5 in, with exceptions for work, hunting and fishing.",https://www.tektoknives.com/blogs/news/otf-knife-laws-guide
+CO,place,Boulder,handgun,2,Open carry banned (city),"Boulder bans open carry (Ord. 8527). Its assault weapon and 10-round magazine bans are paused while in court.",https://gunlawscolorado.com/boulder/
+CO,place,Vail,rifle,2,Assault weapons banned (city),"Vail has banned assault weapons and magazines of 21+ rounds since 1994.",https://en.wikipedia.org/wiki/Gun_laws_in_Colorado
+CO,place,Castle Rock,kratom,1,Kratom sales banned (town),"Castle Rock bans selling kratom.",https://amazingbotanicals.net/learn/kratom-legality/
+IL,place,Chicago,knife,2,Switchblades banned (city),"Chicago bans automatic knives regardless of FOID card.",https://www.tektoknives.com/blogs/news/otf-knife-laws-guide
+NY,place,New York,knife,2,Blades 4 in+ banned in public (city),"New York City bars carrying knives with blades 4 in or longer in public, on top of the state switchblade ban.",https://www.tektoknives.com/blogs/news/otf-knife-laws-guide
+MA,place,Boston,knife,2,Blades over 2.5 in banned (city),"Boston bars carrying knives with blades over 2.5 in.",https://www.tektoknives.com/blogs/news/otf-knife-laws-guide
+WA,place,Seattle,knife,2,Fixed blades and blades over 3.5 in banned (city),"Seattle bars carrying fixed-blade knives and any knife with a blade over 3.5 in.",https://www.tektoknives.com/blogs/news/otf-knife-laws-guide
+MD,place,Baltimore,knife,2,Switchblades banned (city),"Baltimore City bans automatic knives outright.",https://www.tektoknives.com/blogs/news/otf-knife-laws-guide
+NV,county,Clark,knife,1,Concealed blades 3 in+ banned (county),"Clark County (Las Vegas) bars carrying a concealed blade 3 in or longer.",https://www.tektoknives.com/blogs/news/otf-knife-laws-guide
+FL,county,Sarasota,kratom,2,Kratom banned (county),"Sarasota County bans kratom.",https://amazingbotanicals.net/learn/kratom-legality/
+NH,place,Franklin,kratom,2,Kratom banned (city),"Franklin bans kratom.",https://amazingbotanicals.net/learn/kratom-legality/
+NY,county,Rensselaer,kratom,2,Kratom sales banned (county),"Rensselaer County bans all kratom sales.",https://amazingbotanicals.net/learn/kratom-legality/
+WA,place,Mount Vernon,kratom,1,Kratom sales banned (city),"Mount Vernon bans selling kratom.",https://amazingbotanicals.net/learn/kratom-legality/
+WA,place,Bellingham,kratom,1,Kratom sales banned (city),"Bellingham bans selling kratom.",https://amazingbotanicals.net/learn/kratom-legality/
+CA,place,San Diego,kratom,2,Kratom banned (city),"San Diego bans kratom.",https://amazingbotanicals.net/learn/kratom-legality/
+CA,place,Oceanside,kratom,2,Kratom banned (city),"Oceanside bans kratom.",https://amazingbotanicals.net/learn/kratom-legality/
+CA,place,Newport Beach,kratom,2,Kratom banned (city),"Newport Beach bans kratom.",https://amazingbotanicals.net/learn/kratom-legality/
+MS,county,DeSoto,kratom,1,Kratom sales banned (county),"DeSoto County banned selling and making kratom on Nov 2, 2026.",https://kingdomkratom.com/blogs/news/is-kratom-legal-in-mississippi
+MS,county,Alcorn,kratom,2,Kratom banned (county),"Alcorn County bans kratom by local ordinance.",https://rehabseekers.com/resources/kratom-7oh-ban-mississippi/
+MS,county,Itawamba,kratom,2,Kratom banned (county),"Itawamba County bans kratom by local ordinance.",https://rehabseekers.com/resources/kratom-7oh-ban-mississippi/
+MS,county,Prentiss,kratom,2,Kratom banned (county),"Prentiss County bans kratom by local ordinance.",https://rehabseekers.com/resources/kratom-7oh-ban-mississippi/
+MS,county,Tippah,kratom,2,Kratom banned (county),"Tippah County bans kratom by local ordinance.",https://rehabseekers.com/resources/kratom-7oh-ban-mississippi/
+MS,county,Tishomingo,kratom,2,Kratom banned (county),"Tishomingo County bans kratom by local ordinance.",https://rehabseekers.com/resources/kratom-7oh-ban-mississippi/
+MS,county,Union,kratom,2,Kratom banned (county),"Union County bans kratom by local ordinance.",https://rehabseekers.com/resources/kratom-7oh-ban-mississippi/
+MS,county,Calhoun,kratom,2,Kratom banned (county),"Calhoun County bans kratom by local ordinance.",https://rehabseekers.com/resources/kratom-7oh-ban-mississippi/
+MS,county,Lowndes,kratom,2,Kratom banned (county),"Lowndes County bans kratom by local ordinance.",https://rehabseekers.com/resources/kratom-7oh-ban-mississippi/
+MS,county,Monroe,kratom,2,Kratom banned (county),"Monroe County bans kratom by local ordinance.",https://rehabseekers.com/resources/kratom-7oh-ban-mississippi/
+MS,county,Lafayette,kratom,2,Kratom banned (county),"Lafayette County bans kratom by local ordinance.",https://rehabseekers.com/resources/kratom-7oh-ban-mississippi/
+MS,county,Lee,kratom,2,Kratom banned (county),"Lee County bans kratom by local ordinance.",https://rehabseekers.com/resources/kratom-7oh-ban-mississippi/
+MS,county,Jones,kratom,2,Kratom banned (county),"Jones County bans kratom by local ordinance.",https://rehabseekers.com/resources/kratom-7oh-ban-mississippi/
+MS,place,Corinth,kratom,2,Kratom banned (city),"Corinth bans kratom by local ordinance.",https://rehabseekers.com/resources/kratom-7oh-ban-mississippi/
+MS,place,Booneville,kratom,2,Kratom banned (city),"Booneville bans kratom by local ordinance.",https://rehabseekers.com/resources/kratom-7oh-ban-mississippi/
+MS,place,Iuka,kratom,2,Kratom banned (city),"Iuka bans kratom by local ordinance.",https://rehabseekers.com/resources/kratom-7oh-ban-mississippi/
+MS,place,Belmont,kratom,2,Kratom banned (city),"Belmont bans kratom by local ordinance.",https://rehabseekers.com/resources/kratom-7oh-ban-mississippi/
+MS,place,Ripley,kratom,2,Kratom banned (city),"Ripley bans kratom by local ordinance.",https://rehabseekers.com/resources/kratom-7oh-ban-mississippi/
+MS,place,New Albany,kratom,2,Kratom banned (city),"New Albany bans kratom by local ordinance.",https://rehabseekers.com/resources/kratom-7oh-ban-mississippi/
+MS,place,Fulton,kratom,2,Kratom banned (city),"Fulton bans kratom by local ordinance.",https://rehabseekers.com/resources/kratom-7oh-ban-mississippi/
+MS,place,Mantachie,kratom,2,Kratom banned (city),"Mantachie bans kratom by local ordinance.",https://rehabseekers.com/resources/kratom-7oh-ban-mississippi/
+MS,place,Pontotoc,kratom,2,Kratom banned (city),"Pontotoc bans kratom by local ordinance.",https://rehabseekers.com/resources/kratom-7oh-ban-mississippi/
+MS,place,Okolona,kratom,2,Kratom banned (city),"Okolona bans kratom by local ordinance.",https://rehabseekers.com/resources/kratom-7oh-ban-mississippi/
+MS,place,Columbus,kratom,2,Kratom banned (city),"Columbus bans kratom by local ordinance.",https://rehabseekers.com/resources/kratom-7oh-ban-mississippi/
+MS,place,Caledonia,kratom,2,Kratom banned (city),"Caledonia bans kratom by local ordinance.",https://rehabseekers.com/resources/kratom-7oh-ban-mississippi/
+MS,place,Oxford,kratom,2,Kratom banned (city),"Oxford bans kratom by local ordinance.",https://rehabseekers.com/resources/kratom-7oh-ban-mississippi/
+MS,place,Tupelo,kratom,2,Kratom banned (city),"Tupelo bans kratom by local ordinance.",https://rehabseekers.com/resources/kratom-7oh-ban-mississippi/
+MS,place,Hernando,kratom,2,Kratom banned (city),"Hernando bans kratom by local ordinance.",https://rehabseekers.com/resources/kratom-7oh-ban-mississippi/
+MS,place,Senatobia,kratom,2,Kratom banned (city),"Senatobia bans kratom by local ordinance.",https://rehabseekers.com/resources/kratom-7oh-ban-mississippi/
+MS,place,Ridgeland,kratom,2,Kratom banned (city),"Ridgeland bans kratom by local ordinance.",https://rehabseekers.com/resources/kratom-7oh-ban-mississippi/
+MS,place,Madison,kratom,2,Kratom banned (city),"Madison bans kratom by local ordinance.",https://rehabseekers.com/resources/kratom-7oh-ban-mississippi/
+MS,place,Laurel,kratom,2,Kratom banned (city),"Laurel bans kratom by local ordinance.",https://rehabseekers.com/resources/kratom-7oh-ban-mississippi/
+TX,place,Austin,phone,1,Hands-free only (city),"Austin bans holding a phone while driving (city ordinance); Texas itself only bans texting.",https://www.txdot.gov/manuals/trf/smk/miscellaneous_signs/cell_phone-i1009469/cell_phone_use_prohibited_within_city_limits-i1009.html
+TX,place,San Antonio,phone,1,Hands-free only (city),"San Antonio bans holding a phone while driving (city ordinance); Texas itself only bans texting.",https://www.txdot.gov/manuals/trf/smk/miscellaneous_signs/cell_phone-i1009469/cell_phone_use_prohibited_within_city_limits-i1009.html
+TX,place,El Paso,phone,1,Hands-free only (city),"El Paso bans holding a phone while driving (city ordinance); Texas itself only bans texting.",https://www.txdot.gov/manuals/trf/smk/miscellaneous_signs/cell_phone-i1009469/cell_phone_use_prohibited_within_city_limits-i1009.html
+TX,place,San Marcos,phone,1,Hands-free only (city),"San Marcos bans holding a phone while driving (city ordinance); Texas itself only bans texting.",https://www.txdot.gov/manuals/trf/smk/miscellaneous_signs/cell_phone-i1009469/cell_phone_use_prohibited_within_city_limits-i1009.html
+TX,place,Buda,phone,1,Hands-free only (city),"Buda bans holding a phone while driving (city ordinance); Texas itself only bans texting.",https://www.txdot.gov/manuals/trf/smk/miscellaneous_signs/cell_phone-i1009469/cell_phone_use_prohibited_within_city_limits-i1009.html
+TX,place,Kyle,phone,1,Hands-free only (city),"Kyle bans holding a phone while driving (city ordinance); Texas itself only bans texting.",https://www.txdot.gov/manuals/trf/smk/miscellaneous_signs/cell_phone-i1009469/cell_phone_use_prohibited_within_city_limits-i1009.html
+MT,place,Billings,phone,1,Hands-free only (city),"Billings bans holding a phone while driving (local ordinance); Montana has no statewide ban.",https://www.yourmechanic.com/article/cell-phones-and-texting-distracted-driving-laws-in-montana
+MT,place,Bozeman,phone,1,Hands-free only (city),"Bozeman bans holding a phone while driving (local ordinance); Montana has no statewide ban.",https://www.yourmechanic.com/article/cell-phones-and-texting-distracted-driving-laws-in-montana
+MT,place,Helena,phone,1,Hands-free only (city),"Helena bans holding a phone while driving (local ordinance); Montana has no statewide ban.",https://www.yourmechanic.com/article/cell-phones-and-texting-distracted-driving-laws-in-montana
+MT,place,Whitefish,phone,1,Hands-free only (city),"Whitefish bans holding a phone while driving (local ordinance); Montana has no statewide ban.",https://www.yourmechanic.com/article/cell-phones-and-texting-distracted-driving-laws-in-montana
+MT,place,Columbia Falls,phone,1,Hands-free only (city),"Columbia Falls bans holding a phone while driving (local ordinance); Montana has no statewide ban.",https://www.yourmechanic.com/article/cell-phones-and-texting-distracted-driving-laws-in-montana
+MT,place,Great Falls,phone,1,Hands-free only (city),"Great Falls bans holding a phone while driving (local ordinance); Montana has no statewide ban.",https://www.yourmechanic.com/article/cell-phones-and-texting-distracted-driving-laws-in-montana
+MT,place,Hamilton,phone,1,Hands-free only (city),"Hamilton bans holding a phone while driving (local ordinance); Montana has no statewide ban.",https://www.yourmechanic.com/article/cell-phones-and-texting-distracted-driving-laws-in-montana
+MT,county,Silver Bow,phone,1,Hands-free only (city),"Butte-Silver Bow bans holding a phone while driving (local ordinance); Montana has no statewide ban.",https://www.yourmechanic.com/article/cell-phones-and-texting-distracted-driving-laws-in-montana
+MT,county,Deer Lodge,phone,1,Hands-free only (city),"Anaconda-Deer Lodge bans holding a phone while driving (local ordinance); Montana has no statewide ban.",https://www.yourmechanic.com/article/cell-phones-and-texting-distracted-driving-laws-in-montana
