@@ -1,0 +1,107 @@
+name: Work zones
+
+# Live work zones and road closures for the app's road work alerts. Every hour this reads each
+# feed in USDOT's WZDx Feed Registry (state DOTs, toll roads, some cities; about 35 states),
+# makes one small file per state and puts it in release "roadwork-live":
+#   roadwork-<state>.json.gz   the events (only uploaded when they changed)
+#   roadwork-index.json        per-state counts and every feed's status (ok / error)
+# See scripts/build_roadwork.py for the format. Phones download their states' files by themselves.
+# Doesn't touch the map pack manifests, so it has its own queue and can run alongside the others.
+#
+# Optional repository secret (Settings -> Secrets and variables -> Actions):
+#   WZDX_FEED_URLS   JSON {"feedname": "full url"}: replaces a registry feed's link (say, one that
+#                    needs your own key, like {"vdot": "https://...workZone.json?token=YOUR_TOKEN"})
+#                    or adds a feed the registry doesn't list. A key sent in a header instead:
+#                    {"feedname": {"url": "...", "headers": {"Header-Name": "YOUR_KEY"}}} (url optional).
+#
+# Pushing a claude/** branch that changes the script or this file runs a test build (no publishing).
+# Note: GitHub pauses scheduled workflows in a public repo after 60 days with no commits.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 * * * *" # hourly
+  push:
+    branches: ["claude/**"]
+    paths:
+      - scripts/build_roadwork.py
+      - .github/workflows/roadwork.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: roadwork
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: State outlines (cached)
+        uses: actions/cache@v4
+        with:
+          path: |
+            work/census-states.zip
+          key: census-states-v1
+
+      - name: Last published index and registry
+        run: |
+          mkdir -p work old
+          gh release download roadwork-live -p roadwork-index.json -D old 2>/dev/null || echo "no earlier index"
+          gh release download roadwork-live -p roadwork-registry.json -O work/registry.json 2>/dev/null || true
+
+      - name: Build
+        env:
+          WZDX_FEED_URLS: ${{ secrets.WZDX_FEED_URLS }}
+        run: python3 scripts/build_roadwork.py --out out --work work
+
+      - name: Test build summary
+        if: github.event_name == 'push'
+        run: |
+          jq -r '.feeds[] | "\(.feed)\t\(.state)\t\(if .ok then "ok" else "FAILED" end)\t\(.events)\t\(.error // "")"' out/roadwork-index.json | column -t -s $'\t'
+          jq -r '.states | to_entries | map(select(.value.events > 0)) | sort_by(-.value.events)[] | "\(.key)\t\(.value.events)\t\(.value.bytes)"' out/roadwork-index.json
+          for s in texas florida wisconsin maryland georgia missouri; do
+            zcat "out/roadwork-$s.json.gz" | python3 -c '
+          import json, sys, collections
+          d = json.load(sys.stdin)["events"]
+          if not d: sys.exit()
+          C = collections.Counter
+          print(sys.argv[1], len(d), "impact", C(e["imp"] for e in d).most_common(), "dir", C(e["dir"] for e in d).most_common(6), "type", dict(C(e["t"] for e in d)))
+          print("  no end", sum(1 for e in d if not e["e"]), "lanes", sum(1 for e in d if e["lc"]), "speed", sum(1 for e in d if e["v"]),
+                "points avg", round(sum(len(e["g"]) for e in d) / len(d), 1), "one point", sum(1 for e in d if len(e["g"]) == 1), "no road", sum(1 for e in d if not e["rd"]))
+          for e in d[:: max(1, len(d) // 3)][:3]:
+              e = dict(e, g=e["g"][:2]); print("  ", json.dumps(e)[:400])
+          ' "$s"
+          done
+
+      - name: Keep the test output
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: roadwork-test
+          path: out/
+          retention-days: 7
+
+      - name: Publish
+        if: github.event_name != 'push'
+        run: |
+          gh release view roadwork-live >/dev/null 2>&1 || gh release create roadwork-live --latest=false \
+            --title "Work zones (live)" \
+            --notes "Work zones and road closures from the WZDx feeds, rebuilt hourly. The app downloads roadwork-<state>.json.gz by itself."
+          changed=()
+          for f in out/roadwork-*.json.gz; do
+            slug=$(basename "$f" .json.gz); slug=${slug#roadwork-}
+            new=$(jq -r --arg s "$slug" '.states[$s].sha256' out/roadwork-index.json)
+            old=$(jq -r --arg s "$slug" '.states[$s].sha256 // ""' old/roadwork-index.json 2>/dev/null || true)
+            [ "$new" = "$old" ] || changed+=("$f")
+          done
+          echo "${#changed[@]} state files changed"
+          if [ "${#changed[@]}" -gt 0 ]; then gh release upload roadwork-live "${changed[@]}" --clobber; fi
+          cp work/registry.json out/roadwork-registry.json 2>/dev/null && gh release upload roadwork-live out/roadwork-registry.json --clobber || true
+          gh release upload roadwork-live out/roadwork-index.json --clobber
