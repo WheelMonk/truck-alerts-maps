@@ -22,7 +22,7 @@ Output (in --out):
   roadwork-index.json       generated time, per-state count + sha256, per-feed status
 Event fields (short keys keep phone files small):
   id   stable id (feed name + the feed's id)
-  t    "work-zone" | "detour" | "restriction"
+  t    "work-zone" | "restriction"   (WZDx "detour" events, the detour routes, are left out)
   imp  vehicle impact: "closed", "some-closed", "alternating", "shift", "open", "unknown"
   rd   road names joined with " / "     dir  "n","s","e","w","b" (both),"in","out" or ""
   lc   lanes closed (count, when the feed lists lanes)   side  "left" | "right" | "" (merge side)
@@ -85,7 +85,8 @@ DIRS = {
     "northbound": "n", "southbound": "s", "eastbound": "e", "westbound": "w",
     "both": "b", "inner-loop": "in", "outer-loop": "out", "undefined": "", "unknown": "",
 }
-EVENT_TYPES = {"work-zone": "work-zone", "detour": "detour", "restriction": "restriction"}
+# "detour" events are the detour routes themselves (open roads traffic is sent onto), so they're left out.
+EVENT_TYPES = {"work-zone": "work-zone", "restriction": "restriction"}
 
 
 def log(*a):
