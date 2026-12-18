@@ -31,7 +31,7 @@ kind:
   "m"  military
   "g"  other government (state / county / city / federal agencies, not law enforcement)
   "x"  known not-surveillance that circles: air ambulance, firefighting, aerial survey, TV news,
-       flight school, skydiving (the app uses these to skip "circling" warnings)
+       flight school, skydiving, state university flight programs (the app uses these to skip "circling" warnings)
 operator: owner / operator name; type: aircraft model (short); reg: registration (N-number).
 
 Usage:
@@ -82,6 +82,8 @@ FEDERAL_LE_RE = re.compile(
 )
 NEWS_RE = re.compile(r"\b(TELEVISION|BROADCASTING|BROADCAST|NEWS|TV|MEDIA GENERAL|NEXSTAR|SINCLAIR|TEGNA|GRAY TELEVISION)\b")
 SCHOOL_RE = re.compile(r"\b(FLIGHT SCHOOL|FLIGHT TRAINING|FLIGHT ACADEMY|AVIATION ACADEMY|AERONAUTICAL UNIVERSITY|FLYING CLUB|FLIGHT CENTER|AERO CLUB|SKYDIV\w*)\b")
+
+UNIVERSITY_RE = re.compile(r"\b(UNIVERSITY|COLLEGE|COMMUNITY COLLEGE|SCHOOL DISTRICT|BOARD OF TRUSTEES|BOARD OF REGENTS)\b")
 
 # plane-alert-db categories
 PA_COVERT_CATS = {"Oxcart"}
@@ -139,7 +141,12 @@ def title(name):
     small = {"Of", "And", "The", "For"}
     keep = {"US", "USA", "FBI", "DEA", "ATF", "DHS", "CBP", "DPS", "TV", "FAA", "NASA", "NOAA"}
     words = name.split()
-    return " ".join(w if w in keep else (w.title().lower() if i and w.title() in small else w.title()) for i, w in enumerate(words))
+    def one(i, w):
+        if w in keep:
+            return w
+        t = re.sub(r"'S\b", "'s", w.title())  # SHERIFF'S -> Sheriff's, not Sheriff'S
+        return t.lower() if i and t in small else t
+    return " ".join(one(i, w) for i, w in enumerate(words))
 
 
 def hex_ok(h):
@@ -223,6 +230,8 @@ def faa_kind(name, registrant, fronts):
     if n and n in fronts:
         return "c"
     if registrant == "5":  # Government
+        if UNIVERSITY_RE.search(up) and not POLICE_RE.search(up):
+            return "x"  # state university flight programs: training planes circle airports all day
         if FEDERAL_LE_RE.search(up):
             return "f"
         if POLICE_RE.search(up):
