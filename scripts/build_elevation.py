@@ -138,18 +138,20 @@ def main():
 
     kept = 0
     tmp = args.out + ".tmp"
+    # A full tile is 26 MB in memory, so only a few are downloaded at a time and each is dropped once
+    # written (Alaska has about a thousand).
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z, cf.ThreadPoolExecutor(8) as pool:
-        futures = {pool.submit(fetch, lat, lon, args.tiles_from): (lat, lon) for lat, lon in tiles}
-        for fut in cf.as_completed(futures):
-            lat, lon = futures[fut]
-            a = fut.result()
-            if a is None:
-                continue
-            t = thin(a, step)
-            if not t.any():
-                continue  # all sea
-            z.writestr(f"{tile_name(lat, lon)}.hgt", t.astype(">i2").tobytes())
-            kept += 1
+        for i in range(0, len(tiles), 16):
+            batch = tiles[i:i + 16]
+            for (lat, lon), a in zip(batch, pool.map(lambda t: fetch(t[0], t[1], args.tiles_from), batch)):
+                if a is None:
+                    continue
+                t = thin(a, step)
+                del a
+                if not t.any():
+                    continue  # all sea
+                z.writestr(f"{tile_name(lat, lon)}.hgt", t.astype(">i2").tobytes())
+                kept += 1
     if kept == 0:
         os.remove(tmp)
         sys.exit("No elevation tiles found")
