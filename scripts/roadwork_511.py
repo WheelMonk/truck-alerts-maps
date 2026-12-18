@@ -16,8 +16,11 @@ Road work and closures that a working WZDx feed already lists at the same spot a
 build_roadwork.py (the WZDx copy has lane details), unless the 511 one is a full closure and the
 WZDx one isn't.
 """
+import collections
 import json
+import os
 import re
+import sys
 import time
 import urllib.parse
 from datetime import datetime
@@ -198,6 +201,19 @@ def geometry(r):
     return pts
 
 
+def describe(rows, name):
+    """Test builds: which values the site uses in the fields we read (never the key)."""
+    C = collections.Counter
+    def top(k, n=12):
+        return C(str(r.get(k))[:50] for r in rows if isinstance(r, dict)).most_common(n)
+    print(f"{name}: {len(rows)} rows; fields {sorted(set(k for r in rows[:50] if isinstance(r, dict) for k in r))}", file=sys.stderr)
+    for k in ("EventType", "EventSubType", "DirectionOfTravel", "LanesAffected", "IsFullClosure", "Severity"):
+        print(f"  {k}: {top(k)}", file=sys.stderr)
+    print(f"  polyline: {sum(1 for r in rows if isinstance(r, dict) and (r.get('EncodedPolyline') or r.get('MapEncodedPolyline')))}"
+          f"  second point: {sum(1 for r in rows if isinstance(r, dict) and r.get('LatitudeSecondary'))}"
+          f"  StartDate e.g. {[r.get('StartDate') for r in rows[:2] if isinstance(r, dict)]}", file=sys.stderr)
+
+
 def read_events(rows, feed, now, simplify, clean_text, iso_time, lookahead_days):
     """The API's event list -> compact events in build_roadwork.py's format."""
     if isinstance(rows, dict):  # some sites wrap the list
@@ -205,6 +221,8 @@ def read_events(rows, feed, now, simplify, clean_text, iso_time, lookahead_days)
     if not isinstance(rows, list):
         raise ValueError("no event list")
     day_first = guess_day_first(rows, feed["tz"], now)
+    if os.environ.get("ROADWORK_511_DEBUG"):
+        describe(rows, feed["feedname"])
     out = []
     for r in rows:
         if not isinstance(r, dict):

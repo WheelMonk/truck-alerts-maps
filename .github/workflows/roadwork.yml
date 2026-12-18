@@ -64,6 +64,7 @@ jobs:
       - name: Build
         env:
           WZDX_FEED_URLS: ${{ secrets.WZDX_FEED_URLS }}
+          ROADWORK_511_DEBUG: ${{ github.event_name == 'push' && '1' || '' }}
         run: python3 scripts/build_roadwork.py --out out --work work
 
       - name: Test build summary
