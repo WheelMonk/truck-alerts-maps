@@ -49,6 +49,8 @@ TYPES = {"closures": "closure", "accidentsandincidents": "incident", "roadwork":
 DIRS = {
     "northbound": "n", "southbound": "s", "eastbound": "e", "westbound": "w",
     "both directions": "b", "all directions": "b", "both": "b", "all": "b",
+    "nb": "n", "sb": "s", "eb": "e", "wb": "w", "bd": "b", "n": "n", "s": "s", "e": "e", "w": "w",
+    "north": "n", "south": "s", "east": "e", "west": "w",
 }
 NUM = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "single": 1}
 
@@ -161,9 +163,18 @@ def impact(r):
     """(imp, lanes closed, merge side) from IsFullClosure and the free-text LanesAffected."""
     if r.get("IsFullClosure") is True or str(r.get("IsFullClosure")).lower() == "true":
         return "closed", 0, ""
-    text = " ".join(str(r.get(k) or "") for k in ("LanesAffected", "LanesStatus")).lower()
-    if not text.strip() or "no data" in text:
-        return "unknown", 0, ""
+    def num(k):
+        try:
+            return int(float(r.get(k)))
+        except (TypeError, ValueError):
+            return 0
+    affected, total = num("NumberOfAffectedLanes"), num("NumberOfTotalLanes")
+    if affected and total and affected >= total:
+        return "closed", 0, ""
+    text = " ".join(str(r.get(k) or "") for k in ("LanesAffected", "LanesStatus", "ExpectedImpact")).lower()
+    text = re.sub(r"\bno data\b|\bunknown\b|\bnone\b", " ", text)
+    if not text.strip():
+        return ("some-closed", affected, "") if affected else ("unknown", 0, "")
     if re.search(r"\b(all|both) (travel )?lanes? (are )?(closed|blocked)\b|road(way)? closed|closed to (all )?traffic", text):
         return "closed", 0, ""
     if "alternating" in text or "flagg" in text or "one lane open" in text:
@@ -176,11 +187,11 @@ def impact(r):
     m = re.search(r"\b(left|right|center|middle) lanes? (closed|blocked)", text)
     if m:
         return "some-closed", 1, m.group(1) if m.group(1) in ("left", "right") else ""
-    if re.search(r"lanes? (closed|blocked)", text):
-        return "some-closed", 0, ""
+    if re.search(r"lanes? (closed|blocked)", text) or re.fullmatch(r"\s*(blocked|closed|lane closures?)\s*", text):
+        return "some-closed", affected, ""
     if "shoulder" in text or "open" in text:
         return "open", 0, ""
-    return "unknown", 0, ""
+    return ("some-closed", affected, "") if affected else ("unknown", 0, "")
 
 
 def geometry(r):
@@ -207,7 +218,8 @@ def describe(rows, name):
     def top(k, n=12):
         return C(str(r.get(k))[:50] for r in rows if isinstance(r, dict)).most_common(n)
     print(f"{name}: {len(rows)} rows; fields {sorted(set(k for r in rows[:50] if isinstance(r, dict) for k in r))}", file=sys.stderr)
-    for k in ("EventType", "EventSubType", "DirectionOfTravel", "LanesAffected", "IsFullClosure", "Severity"):
+    for k in ("EventType", "EventSubType", "DirectionOfTravel", "LanesAffected", "IsFullClosure", "Severity",
+              "ExpectedImpact", "NumberOfAffectedLanes", "NumberOfTotalLanes", "TrafficRestrictions", "EventCategory"):
         print(f"  {k}: {top(k)}", file=sys.stderr)
     print(f"  polyline: {sum(1 for r in rows if isinstance(r, dict) and (r.get('EncodedPolyline') or r.get('MapEncodedPolyline')))}"
           f"  second point: {sum(1 for r in rows if isinstance(r, dict) and r.get('LatitudeSecondary'))}"
