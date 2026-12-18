@@ -95,6 +95,9 @@ def louisiana(p, now):
     status = text(p.get("EventStatus")).lower()
     if status in ("ended", "cleared", "closed", "inactive", "resolved"):
         return None
+    if re.search(r"weather|special event", text(p.get("EventType")).lower()) or \
+            re.search(r"truck restriction|fog|smoke", text(p.get("EventSubType")).lower()):
+        return None  # not a closure or crash (weather alerts and size/weight limits)
     t = kind_of(p.get("EventType"), p.get("EventSubType"))
     updated = ms(p.get("EventLastUpdatedUTC") or p.get("EventCreatedOnUTC"))
     end = ms(p.get("EventClosureEndDateUTC") or p.get("EventEndDateUTC"))
