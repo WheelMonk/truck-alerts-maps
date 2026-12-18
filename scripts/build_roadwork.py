@@ -19,7 +19,9 @@ one free key per state, kept in the same secret as "511-<state>": "KEY". Their r
 closures are dropped where a WZDx feed already shows an event at the same spot.
 
 California's lane and road closures come from the Caltrans Lane Closure System, one file per
-district, no key (roadwork_caltrans.py); same same-spot rule as the 511 sites.
+district, no key (roadwork_caltrans.py); same same-spot rule as the 511 sites. Maryland, Maine and
+Louisiana closures (and Louisiana's crashes) come from their public map services, no key
+(roadwork_arcgis.py).
 
 Each event goes into the state whose outline (US Census cartographic boundary file) holds its first
 point. Events already over, or starting more than LOOKAHEAD_DAYS out, are dropped. Two feeds that
@@ -65,6 +67,7 @@ from datetime import datetime, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from build_cell_sites import bbox, census_outlines, inside  # noqa: E402
 import roadwork_511  # noqa: E402
+import roadwork_arcgis  # noqa: E402
 import roadwork_caltrans  # noqa: E402
 
 REGISTRY_URLS = [
@@ -448,6 +451,10 @@ def fetch_caltrans(feed, now):
     return roadwork_caltrans.fetch(feed, now, get, simplify=simplify, clean_text=clean_text, lookahead_days=LOOKAHEAD_DAYS)
 
 
+def fetch_arcgis(feed, now):
+    return roadwork_arcgis.fetch(feed, now, get, simplify=simplify, clean_text=clean_text, lookahead_days=LOOKAHEAD_DAYS)
+
+
 def gz(obj):
     return gzip.compress(json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode(), 9, mtime=0)
 
@@ -460,6 +467,7 @@ def main():
     ap.add_argument("--states-file", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "states.json"))
     ap.add_argument("--feeds-file", help="local feed list instead of the registry")
     ap.add_argument("--geojson", help="comma-separated local feed files (test; no network for feeds)")
+    ap.add_argument("--arcgis", help="comma-separated feedname=lines.geojson map service answers (test; no network)")
     ap.add_argument("--caltrans", help="comma-separated Caltrans LCS district files (test; no network)")
     ap.add_argument("--events511", help="comma-separated state=file.json 511 event lists (test; no network)")
     ap.add_argument("--outlines", help="JSON {state name: rings} instead of the Census download (tests)")
@@ -475,7 +483,7 @@ def main():
         states = [s for s in states if s["slug"] in want]
 
     statuses, events = [], []
-    if a.geojson or a.caltrans or a.events511:
+    if a.geojson or a.caltrans or a.events511 or a.arcgis:
         for path in filter(None, (a.geojson or "").split(",")):
             feed = {"feedname": os.path.basename(path).split(".")[0], "org": "test", "url": path}
             evs = read_feed(json.load(open(path)), feed, now)
@@ -489,6 +497,14 @@ def main():
             for ev in evs:
                 ev["_extra"] = True
             statuses.append({"feed": feed["feedname"], "state": "california", "ok": True, "events": len(evs)})
+            events += evs
+        for item in filter(None, (a.arcgis or "").split(",")):
+            name, path = item.split("=", 1)
+            src = next(f for f in roadwork_arcgis.feeds() if f["feedname"] == name)
+            evs = roadwork_arcgis.read(src, {"lines": json.load(open(path))["features"]}, now, simplify, clean_text, LOOKAHEAD_DAYS)
+            for ev in evs:
+                ev["_extra"] = True
+            statuses.append({"feed": name, "state": src["state"], "ok": True, "events": len(evs)})
             events += evs
         for item in (a.events511 or "").split(","):
             if not item:
@@ -518,11 +534,12 @@ def main():
                 log(f"{name}: no 511 site known for that state (known: {', '.join(roadwork_511.SITES)})")
             feeds = apply_overrides(feeds, parsed)
         feeds = [f for f in feeds if f.get("active", True) and f.get("url")]
-        extra = feeds511 + roadwork_caltrans.feeds()
-        log(f"{len(feeds)} active feeds, {len(feeds511)} 511 sites, {len(extra) - len(feeds511)} Caltrans districts")
+        extra = feeds511 + roadwork_caltrans.feeds() + roadwork_arcgis.feeds()
+        log(f"{len(feeds)} active feeds, {len(feeds511)} 511 sites, 12 Caltrans districts, {len(roadwork_arcgis.SOURCES)} state map services")
         with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
             futs = {pool.submit(fetch_feed, f, now): f for f in feeds}
-            futs.update({pool.submit(fetch_511 if f["kind"] == "511" else fetch_caltrans, f, now): f for f in extra})
+            fetchers = {"511": fetch_511, "caltrans": fetch_caltrans, "arcgis": fetch_arcgis}
+            futs.update({pool.submit(fetchers[f["kind"]], f, now): f for f in extra})
             for fut in concurrent.futures.as_completed(futs):
                 f = futs[fut]
                 st = {"feed": f["feedname"], "state": f.get("state", ""), "org": f.get("org", ""), "version": f.get("version", "")}
@@ -530,7 +547,7 @@ def main():
                     st["note"] = "old format, read as v3"
                 try:
                     evs, secs = fut.result()
-                    if f.get("kind") in ("511", "caltrans"):
+                    if f.get("kind"):
                         for ev in evs:
                             ev["_extra"] = True
                     st.update(ok=True, events=len(evs), seconds=secs)
@@ -544,7 +561,7 @@ def main():
     log(f"{before:,} events, {len(events):,} after removing duplicates")
     events, same_spot = near_wzdx(events)
     if same_spot:
-        log(f"{same_spot:,} 511 / Caltrans road work and closure events left out: a WZDx feed shows the same spot")
+        log(f"{same_spot:,} 511 / Caltrans / map service road work and closure events left out: a WZDx feed shows the same spot")
     for ev in events:
         ev.pop("_extra", None)
 

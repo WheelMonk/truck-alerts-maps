@@ -70,7 +70,8 @@ changes all day. Feeds that need a key you have go in the optional secret `WZDX_
 sites that share the Iteris 511 platform (Utah, Nevada, Arizona, Alaska, Connecticut, New York, and Idaho,
 Wisconsin, Louisiana, Georgia), one free developer key per state, kept in the same secret as `"511-<state>": "KEY"`
 (`scripts/roadwork_511.py`). California's lane and road closures come from the Caltrans Lane Closure System files
-(12 districts, no key; `scripts/roadwork_caltrans.py`). Try it: `python3 scripts/build_roadwork.py --out /tmp/rw --geojson scripts/testdata/wzdx-sample.geojson --events511 utah=scripts/testdata/511-sample-v2.json`.
+(12 districts, no key; `scripts/roadwork_caltrans.py`). Maryland, Maine and Louisiana closures (and Louisiana's
+crashes) come from those states' public map services (no key; `scripts/roadwork_arcgis.py`). Try it: `python3 scripts/build_roadwork.py --out /tmp/rw --geojson scripts/testdata/wzdx-sample.geojson --events511 utah=scripts/testdata/511-sample-v2.json`.
 
 `valhalla_tiles.tar` is the offline routing graph. When every state is built, the workflow builds one
 graph for the whole country and cuts it into a piece per state (`scripts/cut_routing.py`), so the
@@ -96,6 +97,7 @@ Radio frequencies: FCC Universal Licensing System (public domain, US government 
 Work zones: the state, toll road and city feeds listed in the USDOT WZDx Feed Registry (public agency data).
 Closures and crashes: state DOT 511 sites (UDOT Traffic, NVRoads, AZ511, Alaska 511, CTroads, 511NY and others), developer API.
 California closures: Caltrans Lane Closure System via the Commercial Wholesale Web Portal (cwwp2.dot.ca.gov), free data under Caltrans' Conditions of Use.
+Maryland, Maine, Louisiana closures: public ArcGIS map services of Maryland SHA, MaineDOT and LaDOTD.
 
 **Aircraft watch list** (release `aircraft-watchlist`, `aircraft-watchlist.json.gz`): government and surveillance
 aircraft by ICAO hex address (police, DHS / CBP, FBI and other Justice Department front companies, military, other
