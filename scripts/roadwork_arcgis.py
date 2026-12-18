@@ -21,6 +21,8 @@ import sys
 import time
 import urllib.parse
 
+import roadwork_511
+
 DIRS = {"northbound": "n", "southbound": "s", "eastbound": "e", "westbound": "w", "north": "n", "south": "s",
         "east": "e", "west": "w", "nb": "n", "sb": "s", "eb": "e", "wb": "w", "both directions": "b",
         "both_directions": "b", "both": "b", "all directions": "b", "all": "b"}
@@ -111,7 +113,8 @@ def louisiana(p, now):
     elif closed:
         imp = "some-closed"
     else:
-        imp = "unknown"
+        # Counts missing: the description says it ("1 Right lane blocked.", "All lanes closed.")
+        imp, closed, _ = roadwork_511.impact({"LanesAffected": text(p.get("Description"))})
     sub = text(p.get("EventSubType"))
     desc = text(p.get("Description") or p.get("EventName"))
     if t == "incident" and sub and sub.lower() not in desc.lower():
@@ -138,7 +141,10 @@ SOURCES = [
      "lines": 1, "points": 0, "key": "closureid"},
     {"feedname": "la-dotd-511", "state": "louisiana", "org": "LaDOTD 511", "map": louisiana,
      "bases": ["https://maps.dotd.la.gov/gdw/rest/services/Road_Closures/511_Road_Closures/FeatureServer"],
-     "lines": 2, "points": 1, "key": "EventID", "where": "EventStatus <> 'Ended'"},
+     "lines": 2, "points": 1, "key": "EventID",
+     # The layers hold years of events; ask only for ones updated in the last 30 days.
+     "where": lambda now: "EventStatus <> 'Ended' AND EventLastUpdatedUTC > TIMESTAMP '"
+                          + time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(now - 30 * 86400)) + "'"},
 ]
 
 
@@ -168,7 +174,7 @@ def query(get, base, layer, where="1=1"):
     """Every feature of one layer as GeoJSON features (1,000 per page)."""
     out, offset = [], 0
     while True:
-        q = urllib.parse.urlencode({"where": where, "outFields": "*", "outSR": 4326, "f": "geojson",
+        q = urllib.parse.urlencode({"where": where, "orderByFields": "OBJECTID DESC", "outFields": "*", "outSR": 4326, "f": "geojson",
                                     "returnGeometry": "true", "resultOffset": offset, "resultRecordCount": 1000})
         data = get(f"{base}/{layer}/query?{q}")
         doc = json.loads(data.decode("utf-8-sig"))
@@ -233,6 +239,7 @@ def fetch(feed, now, get, **kw):
     t0 = time.time()
     last, best = None, None
     where = feed.get("where", "1=1")
+    where = where(now) if callable(where) else where
     for base in feed["bases"]:  # some services have a second copy; keep the one with more in it
         try:
             layers = {"lines": query(get, base, feed["lines"], where), "points": query(get, base, feed["points"], where)}
