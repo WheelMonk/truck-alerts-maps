@@ -1,0 +1,68 @@
+name: Crime rates
+
+# High-crime cities for the app's route card, spoken heads-up and parking reminder.
+# scripts/build_crime.py reads the FBI's yearly city table (Crime Data Explorer, Crime in the United States
+# Table 8) and national estimates, keeps cities of 25,000+ people whose violent crime or vehicle theft rate
+# is at least 2x the national rate, adds the hand-kept NICB metro hot spots (legal/theft-metros.csv),
+# outlines everything with US Census boundary files, and puts these in release "crime-rates":
+#   crime-cities.json         areas with outlines and rates
+#   crime-cities-index.json   counts, national rates, and any city whose outline wasn't found
+# Phones download it by themselves about once a month.
+# Runs every October 1 (the FBI publishes the year before in late summer), when the metro list or
+# the script changes on main, or by hand. Doesn't touch the map pack manifests, so it has its own queue.
+#
+# Pushing a claude/** branch that changes the list, the script or this file runs a test build (no publishing).
+
+on:
+  workflow_dispatch:
+    inputs:
+      year:
+        description: "FBI data year (blank = newest published)"
+        required: false
+  schedule:
+    - cron: "0 10 1 10 *"
+  push:
+    branches: ["main", "claude/**"]
+    paths:
+      - legal/theft-metros.csv
+      - scripts/build_crime.py
+      - .github/workflows/crime-rates.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: crime-rates
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: python3 scripts/build_crime.py --out out --work work ${{ inputs.year && format('--year {0}', inputs.year) || '' }}
+
+      - name: Test build summary
+        if: github.ref != 'refs/heads/main'
+        run: |
+          cat out/crime-cities-index.json
+          python3 -c '
+          import json
+          d = json.load(open("out/crime-cities.json"))
+          print("national", d["national"])
+          for a in sorted(d["areas"], key=lambda a: -max(a["violentX"] or 0, a["theftX"] or 0)):
+              print(a["id"], "|", a["name"], a["state"], a["pop"], "violent", a["violentX"], "theft", a["theftX"], sum(len(r) // 2 for r in a["rings"]), "points")
+          '
+
+      - name: Publish
+        if: github.ref == 'refs/heads/main'
+        run: |
+          gh release view crime-rates >/dev/null 2>&1 || gh release create crime-rates --latest=false \
+            --title "Crime rates: high-crime cities" \
+            --notes "Cities with violent crime or vehicle theft at least twice the national rate (FBI Uniform Crime Reporting, yearly), plus NICB metro vehicle theft hot spots, with US Census outlines (public domain). The app downloads crime-cities.json by itself."
+          gh release upload crime-rates out/crime-cities.json out/crime-cities-index.json --clobber

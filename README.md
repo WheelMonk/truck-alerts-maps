@@ -92,3 +92,10 @@ government, plus air ambulance / firefighting / survey / TV news aircraft that c
 by the **Aircraft watch list** workflow from [plane-alert-db](https://github.com/sdr-enthusiasts/plane-alert-db)
 (ODbL 1.0) and the FAA aircraft registry (`scripts/build_aircraft.py`). The app matches live ADS-B traffic near the
 truck against it.
+
+**High-crime cities** (release `crime-rates`, `crime-cities.json`): cities of 25,000+ people whose violent crime or
+vehicle theft rate is at least twice the national rate, from the FBI's yearly city table (Crime Data Explorer, Crime in
+the United States Table 8; public domain) and national estimates, plus the worst metro areas for vehicle theft from
+NICB's yearly Hot Spots report (hand-kept in `legal/theft-metros.csv`), with US Census outlines. Built by the **Crime
+rates** workflow every October 1 (`scripts/build_crime.py`). Citywide yearly rates, not neighborhoods. The app shows
+them on the route card, says a heads-up 2 miles before the city line and reminds the driver to lock up when parking.

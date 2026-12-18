@@ -1,0 +1,4 @@
+cbsa,name,state,theft_per_100k,year,source
+"San Francisco-Oakland-Fremont, CA",San Francisco Bay,CA,477.51,2025,"NICB Hot Spots report, March 2026 (2025 thefts)"
+"Bakersfield-Delano, CA",Bakersfield,CA,477.27,2025,"NICB Hot Spots report, March 2026 (2025 thefts)"
+"Memphis, TN-MS-AR",Memphis,TN,427.75,2025,"NICB Hot Spots report, March 2026 (2025 thefts)"
