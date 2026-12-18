@@ -1,7 +1,8 @@
 name: Work zones
 
-# Live work zones and road closures for the app's road work alerts. Every hour this reads each
-# feed in USDOT's WZDx Feed Registry (state DOTs, toll roads, some cities; about 35 states),
+# Live work zones, road closures and crashes for the app's road alerts. Every hour this reads each
+# feed in USDOT's WZDx Feed Registry (state DOTs, toll roads, some cities; about 35 states) and
+# the state 511 sites we have keys for (scripts/roadwork_511.py),
 # makes one small file per state and puts it in release "roadwork-live":
 #   roadwork-<state>.json.gz   the events (only uploaded when they changed)
 #   roadwork-index.json        per-state counts and every feed's status (ok / error)
@@ -13,6 +14,9 @@ name: Work zones
 #                    needs your own key, like {"vdot": "https://...workZone.json?token=YOUR_TOKEN"})
 #                    or adds a feed the registry doesn't list. A key sent in a header instead:
 #                    {"feedname": {"url": "...", "headers": {"Header-Name": "YOUR_KEY"}}} (url optional).
+#                    State 511 sites (closures, crashes, road work): "511-<state>": "YOUR_KEY", e.g.
+#                    "511-utah", "511-nevada", "511-arizona", "511-alaska", "511-connecticut",
+#                    "511-new-york" (list in scripts/roadwork_511.py). One free key per state.
 #
 # Pushing a claude/** branch that changes the script or this file runs a test build (no publishing).
 # Note: GitHub pauses scheduled workflows in a public repo after 60 days with no commits.
@@ -25,6 +29,7 @@ on:
     branches: ["claude/**"]
     paths:
       - scripts/build_roadwork.py
+      - scripts/roadwork_511.py
       - .github/workflows/roadwork.yml
 
 permissions:
@@ -59,6 +64,7 @@ jobs:
       - name: Build
         env:
           WZDX_FEED_URLS: ${{ secrets.WZDX_FEED_URLS }}
+          ROADWORK_511_DEBUG: ${{ github.event_name == 'push' && '1' || '' }}
         run: python3 scripts/build_roadwork.py --out out --work work
 
       - name: Test build summary
@@ -66,13 +72,13 @@ jobs:
         run: |
           jq -r '.feeds[] | "\(.feed)\t\(.state)\t\(if .ok then "ok" else "FAILED" end)\t\(.events)\t\(.error // "")"' out/roadwork-index.json | column -t -s $'\t'
           jq -r '.states | to_entries | map(select(.value.events > 0)) | sort_by(-.value.events)[] | "\(.key)\t\(.value.events)\t\(.value.bytes)"' out/roadwork-index.json
-          for s in texas florida wisconsin maryland georgia missouri; do
+          for s in utah nevada arizona alaska connecticut new-york texas florida wisconsin; do
             zcat "out/roadwork-$s.json.gz" | python3 -c '
           import json, sys, collections
           d = json.load(sys.stdin)["events"]
           if not d: sys.exit()
           C = collections.Counter
-          print(sys.argv[1], len(d), "impact", C(e["imp"] for e in d).most_common(), "dir", C(e["dir"] for e in d).most_common(6), "type", dict(C(e["t"] for e in d)))
+          print(sys.argv[1], len(d), "impact", C(e["imp"] for e in d).most_common(), "dir", C(e["dir"] for e in d).most_common(6), "type", dict(C(e["t"] for e in d)), "511", sum(1 for e in d if e["id"].startswith("511-")))
           print("  no end", sum(1 for e in d if not e["e"]), "lanes", sum(1 for e in d if e["lc"]), "speed", sum(1 for e in d if e["v"]),
                 "points avg", round(sum(len(e["g"]) for e in d) / len(d), 1), "one point", sum(1 for e in d if len(e["g"]) == 1), "no road", sum(1 for e in d if not e["rd"]))
           for e in d[:: max(1, len(d) // 3)][:3]:
