@@ -171,13 +171,18 @@ def impact(r):
     affected, total = num("NumberOfAffectedLanes"), num("NumberOfTotalLanes")
     if affected and total and affected >= total:
         return "closed", 0, ""
-    text = " ".join(str(r.get(k) or "") for k in ("LanesAffected", "LanesStatus", "ExpectedImpact")).lower()
+    text = " ".join(str(r.get(k) or "") for k in ("LanesAffected", "LanesStatus", "ExpectedImpact"))
+    # Utah puts the closure itself in TrafficRestrictions ("4700 West Full Closure", "SR 39 One-way alternating traffic").
+    tr = r.get("TrafficRestrictions")
+    if isinstance(tr, list):
+        text += " " + " ".join(str(x.get(k) or "") for x in tr if isinstance(x, dict) for k in ("ProjectId", "Description", "Name"))
+    text = text.lower()
     text = re.sub(r"\bno data\b|\bunknown\b|\bnone\b", " ", text)
     if not text.strip():
         return ("some-closed", affected, "") if affected else ("unknown", 0, "")
-    if re.search(r"\b(all|both) (travel )?lanes? (are )?(closed|blocked)\b|road(way)? closed|closed to (all )?traffic", text):
+    if re.search(r"\b(all|both) (travel )?lanes? (are )?(closed|blocked)\b|road(way)? closed|closed to (all )?traffic|full (road )?closure", text):
         return "closed", 0, ""
-    if "alternating" in text or "flagg" in text or "one lane open" in text:
+    if "alternating" in text or "flagg" in text or "one-way" in text:
         return "alternating", 0, ""
     m = re.search(r"\b(\d|one|two|three|four|five|single)\s+(left|right|center|middle)?\s*(travel )?lanes?\b[^,;]*?\b(closed|blocked)", text)
     if m:
@@ -187,7 +192,7 @@ def impact(r):
     m = re.search(r"\b(left|right|center|middle) lanes? (closed|blocked)", text)
     if m:
         return "some-closed", 1, m.group(1) if m.group(1) in ("left", "right") else ""
-    if re.search(r"lanes? (closed|blocked)", text) or re.fullmatch(r"\s*(blocked|closed|lane closures?)\s*", text):
+    if re.search(r"lanes? (closed|blocked)|one lane open|lane closure", text) or re.fullmatch(r"\s*(blocked|closed|lane closures?)\s*", text):
         return "some-closed", affected, ""
     if "shoulder" in text or "open" in text:
         return "open", 0, ""
