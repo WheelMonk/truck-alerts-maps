@@ -37,7 +37,7 @@ on:
       - .github/workflows/roadwork.yml
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: roadwork
@@ -45,15 +45,17 @@ concurrency:
 
 jobs:
   build:
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: State outlines (cached)
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             work/census-states.zip
@@ -92,7 +94,7 @@ jobs:
 
       - name: Keep the test output
         if: github.event_name == 'push'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: roadwork-test
           path: out/

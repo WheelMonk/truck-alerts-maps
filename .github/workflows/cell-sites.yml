@@ -22,7 +22,7 @@ on:
     - cron: "0 9 25 * *" # the 25th of each month (after Cell coverage on the 20th)
 
 permissions:
-  contents: write
+  contents: read
 
 # One shared queue for every workflow that rewrites the <slug>.json pack manifests,
 # so two of them never patch the same manifest at once. GitHub keeps one run going
@@ -33,19 +33,21 @@ concurrency:
 
 jobs:
   refresh:
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # OpenCelliD allows only a few downloads per token per day, so a re-run the same day reuses them.
       - name: Day stamp
         id: day
         run: echo "d=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
       - name: OpenCelliD files from earlier runs today
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: work/ocid-*.csv.gz
           key: opencellid-${{ steps.day.outputs.d }}

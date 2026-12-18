@@ -17,7 +17,7 @@ on:
     - cron: "0 7 * * 1" # Mondays
 
 permissions:
-  contents: write
+  contents: read
 
 # One shared queue for every workflow that rewrites the <slug>.json pack manifests,
 # so two of them never patch the same manifest at once. GitHub keeps one run going
@@ -28,11 +28,13 @@ concurrency:
 
 jobs:
   plan:
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.pick.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - id: pick
         env:
           WANT: ${{ inputs.states || 'all' }}
@@ -52,6 +54,8 @@ jobs:
             --notes "Every OpenStreetMap surveillance:type=ALPR camera seen since the backup began, one file per state (<state>-alpr-backup.json), kept even after a camera disappears from OpenStreetMap. Updated weekly by the ALPR cameras workflow. Data (c) OpenStreetMap contributors, ODbL."
 
   refresh:
+    permissions:
+      contents: write
     needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -64,7 +68,7 @@ jobs:
       REGION: ${{ matrix.state.slug }}
       GEOFABRIK: ${{ matrix.state.geofabrik }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Cameras from the state's OpenStreetMap extract
         run: |

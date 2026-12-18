@@ -55,7 +55,7 @@ on:
     paths: [".github/workflows/map-packs.yml", "states.json", "scripts/**"]
 
 permissions:
-  contents: write
+  contents: read
 
 # One shared queue for every workflow that rewrites the <slug>.json pack manifests,
 # so two of them never patch the same manifest at once. GitHub keeps one run going
@@ -74,7 +74,7 @@ jobs:
       # off: each state keeps its routing as it is (or gets its own, for a state that has none yet).
       routing: ${{ steps.pick.outputs.routing }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - id: pick
         env:
           WANT: ${{ inputs.states || (github.event_name == 'schedule' && 'all') || 'virginia' }}
@@ -102,18 +102,20 @@ jobs:
     timeout-minutes: 90
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Build crash hotspots
         env:
           WANT: ${{ join(fromJson(needs.plan.outputs.matrix).state.*.slug, ',') }}
         run: python3 scripts/build_hotspots.py --states "$WANT" --out hotspots --work work
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: hotspots
           path: hotspots
           retention-days: 3
 
   build:
+    permissions:
+      contents: write
     needs: [plan, hotspots]
     # Map packs still build if the crash data couldn't be fetched; they keep the old hotspot file.
     if: ${{ !cancelled() && needs.plan.result == 'success' }}
@@ -134,7 +136,7 @@ jobs:
       # 1900 MiB: safely under GitHub's 2 GiB limit per release file.
       PART_BYTES: "1992294400"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Free disk space
         run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL && df -h /
@@ -169,7 +171,7 @@ jobs:
           curl -sfL --retry 6 --retry-delay 30 --retry-all-errors "https://download.geofabrik.de/$GEOFABRIK.poly" -o "routing/$REGION.poly"
           ls -lh routing
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: env.ROUTING != 'off'
         with:
           name: routing-${{ matrix.state.slug }}
@@ -218,7 +220,7 @@ jobs:
           osmium export work/alpr.osm.pbf -f geojsonseq -a type,id -o work/alpr.geojsonseq --overwrite
           python3 scripts/build_cameras.py --geojsonseq work/alpr.geojsonseq --out pack/alpr_cameras.json
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         continue-on-error: true
         with:
           name: hotspots
@@ -369,6 +371,8 @@ jobs:
   # One routing graph for the whole country, cut into a piece per state. Runs after the state builds,
   # from the road data each of them saved (so OpenStreetMap is downloaded only once per state).
   routing:
+    permissions:
+      contents: write
     needs: [plan, build]
     if: ${{ !cancelled() && needs.plan.outputs.routing != 'off' }}
     runs-on: ubuntu-latest
@@ -380,7 +384,7 @@ jobs:
       PART_BYTES: "1992294400"
       W: /mnt/routing
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Free disk space
         run: |
@@ -391,7 +395,7 @@ jobs:
       - name: Tools
         run: sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool >/dev/null
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: routing-*
           merge-multiple: true
