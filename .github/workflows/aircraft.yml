@@ -1,0 +1,78 @@
+name: Aircraft watch list
+
+# The list of government and surveillance aircraft (police, DHS / CBP, FBI and other DOJ front
+# companies, military, other government) that the app's aircraft alerts look live ADS-B traffic up
+# in. Built weekly from plane-alert-db (ODbL) and the FAA aircraft registry by
+# scripts/build_aircraft.py and put in release "aircraft-watchlist":
+#   aircraft-watchlist.json.gz   the list, one file for the whole country (~130 KB)
+#   aircraft-index.json          counts per kind and each source's status
+# Phones download the list by themselves about once a week.
+# Doesn't touch the map pack manifests, so it has its own queue and can run alongside the others.
+# A list that shrank by more than 30% (a source broke) is not published; the old one stays.
+#
+# Pushing a claude/** branch that changes the script or this file runs a test build (no publishing).
+# Note: GitHub pauses scheduled workflows in a public repo after 60 days with no commits.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "40 8 * * 1" # Mondays
+  push:
+    branches: ["claude/**"]
+    paths:
+      - scripts/build_aircraft.py
+      - .github/workflows/aircraft.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: aircraft
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: python3 scripts/build_aircraft.py --out out --work work
+
+      - name: Test build summary
+        if: github.event_name == 'push'
+        run: |
+          cat out/aircraft-index.json
+          zcat out/aircraft-watchlist.json.gz | python3 -c '
+          import json, sys, collections
+          d = json.load(sys.stdin)["aircraft"]
+          us = [r for r in d if r[0][0] == "A"]
+          print("US hexes", len(us), collections.Counter(r[1] for r in us).most_common())
+          for k in "cfpgx":
+              rows = [r for r in us if r[1] == k]
+              print(k, [r for r in rows[:: max(1, len(rows) // 6)][:6]])
+          '
+
+      - name: Publish
+        if: github.event_name != 'push'
+        run: |
+          gh release view aircraft-watchlist >/dev/null 2>&1 || gh release create aircraft-watchlist --latest=false \
+            --title "Aircraft watch list" \
+            --notes "Government and surveillance aircraft by ICAO hex, rebuilt weekly from plane-alert-db (ODbL 1.0) and the FAA aircraft registry. The app downloads aircraft-watchlist.json.gz by itself."
+          mkdir -p old
+          gh release download aircraft-watchlist -p aircraft-index.json -D old 2>/dev/null || echo "no earlier list"
+          new=$(jq -r .aircraft out/aircraft-index.json)
+          old=$(jq -r '.aircraft // 0' old/aircraft-index.json 2>/dev/null || echo 0)
+          if [ "$old" -gt 0 ] && [ "$new" -lt $(( old * 7 / 10 )) ]; then
+            echo "::warning::New list has $new aircraft, last one $old: a source probably failed. Keeping the old list."
+            exit 0
+          fi
+          if [ "$(jq -r .sha256 out/aircraft-index.json)" = "$(jq -r '.sha256 // ""' old/aircraft-index.json 2>/dev/null)" ]; then
+            echo "List unchanged"
+          else
+            gh release upload aircraft-watchlist out/aircraft-watchlist.json.gz --clobber
+          fi
+          gh release upload aircraft-watchlist out/aircraft-index.json --clobber
