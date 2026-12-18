@@ -65,7 +65,19 @@ jobs:
         run: |
           jq -r '.feeds[] | "\(.feed)\t\(.state)\t\(if .ok then "ok" else "FAILED" end)\t\(.events)\t\(.error // "")"' out/roadwork-index.json | column -t -s $'\t'
           jq -r '.states | to_entries | map(select(.value.events > 0)) | sort_by(-.value.events)[] | "\(.key)\t\(.value.events)\t\(.value.bytes)"' out/roadwork-index.json
-          zcat out/roadwork-virginia.json.gz | jq -c '.events[:3][]' || true
+          for s in texas florida wisconsin maryland georgia missouri; do
+            zcat "out/roadwork-$s.json.gz" | python3 -c '
+          import json, sys, collections
+          d = json.load(sys.stdin)["events"]
+          if not d: sys.exit()
+          C = collections.Counter
+          print(sys.argv[1], len(d), "impact", C(e["imp"] for e in d).most_common(), "dir", C(e["dir"] for e in d).most_common(6), "type", dict(C(e["t"] for e in d)))
+          print("  no end", sum(1 for e in d if not e["e"]), "lanes", sum(1 for e in d if e["lc"]), "speed", sum(1 for e in d if e["v"]),
+                "points avg", round(sum(len(e["g"]) for e in d) / len(d), 1), "one point", sum(1 for e in d if len(e["g"]) == 1), "no road", sum(1 for e in d if not e["rd"]))
+          for e in d[:: max(1, len(d) // 3)][:3]:
+              e = dict(e, g=e["g"][:2]); print("  ", json.dumps(e)[:400])
+          ' "$s"
+          done
 
       - name: Keep the test output
         if: github.event_name == 'push'
