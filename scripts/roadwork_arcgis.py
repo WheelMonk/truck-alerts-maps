@@ -50,7 +50,7 @@ def kind_of(*words):
 
 # --- per-source field mapping: properties -> dict of event fields (geometry added by the caller) ----
 
-def maryland(p):
+def maryland(p, now=0):
     flags = [k for k in ("Construction", "Accident", "Fire", "Water", "Hazmat", "Ice", "Snow", "Trees", "Wire",
                          "Debris", "Parade", "Special", "Weather", "Farmers", "Block") if str(p.get(k)) == "1"]
     ctype = text(p.get("ClosureType")).lower()
@@ -70,7 +70,7 @@ def maryland(p):
     }
 
 
-def maine(p):
+def maine(p, now=0):
     if text(p.get("activeincid")).lower() == "no":
         return None
     sub = text(p.get("subtype")).upper()
@@ -87,29 +87,43 @@ def maine(p):
     }
 
 
-def louisiana(p):
+def louisiana(p, now):
+    """The layer keeps old events too ("Ended"), and crashes nobody closed out stay "Confirmed": drop
+    incidents not updated for a day and anything else not updated for 30 days that has no end date."""
     status = text(p.get("EventStatus")).lower()
-    if status and re.search(r"clos|clear|ended|inactive|resolved", status) and "closure" not in status:
+    if status in ("ended", "cleared", "closed", "inactive", "resolved"):
         return None
-    ls = p.get("LaneStatus")
-    closed, open_ = p.get("LanesClosed") or 0, p.get("LanesOpen") or 0
-    imp = "closed" if str(ls) == "2" else "some-closed" if str(ls) == "1" else "open" if str(ls) == "0" else "unknown"
     t = kind_of(p.get("EventType"), p.get("EventSubType"))
-    if t == "closure" and imp == "open":
-        t = "work-zone"
+    updated = ms(p.get("EventLastUpdatedUTC") or p.get("EventCreatedOnUTC"))
+    end = ms(p.get("EventClosureEndDateUTC") or p.get("EventEndDateUTC"))
+    if updated and t == "incident" and updated < now - 86400 and not (end and end > now):
+        return None
+    if updated and not end and updated < now - 30 * 86400:
+        return None
+    sub = text(p.get("EventSubType"))
+    try:
+        closed, open_ = int(p.get("LanesClosed") or 0), int(p.get("LanesOpen") or 0)
+    except (TypeError, ValueError):
+        closed, open_ = 0, 0
+    # LaneStatus is 1 on every row, so the counts decide.
+    if "closure" in sub.lower() or (closed and not open_):
+        imp = "closed"
+    elif closed:
+        imp = "some-closed"
+    else:
+        imp = "unknown"
     sub = text(p.get("EventSubType"))
     desc = text(p.get("Description") or p.get("EventName"))
     if t == "incident" and sub and sub.lower() not in desc.lower():
         desc = f"{sub}: {desc}" if desc else sub
     return {
         "id": text(p.get("EventID") or p.get("EventUID")),
-        "t": t, "imp": imp, "lc": int(closed) if imp == "some-closed" and str(closed).isdigit() else 0,
+        "t": t, "imp": imp, "lc": closed if imp == "some-closed" else 0,
         "rd": text(p.get("RoadName")), "dir": DIRS.get(text(p.get("TravelDirection")).lower(), ""),
         "s": ms(p.get("EventClosureStartDateUTC") or p.get("EventStartDateUTC")),
-        "e": ms(p.get("EventClosureEndDateUTC") or p.get("EventEndDateUTC")),
+        "e": end,
         "from": text(p.get("FromCrossStreet")), "to": "",
         "x": desc, "src": text(p.get("OwnerName")) or "LaDOTD 511",
-        "_open": open_,
     }
 
 
@@ -124,7 +138,7 @@ SOURCES = [
      "lines": 1, "points": 0, "key": "closureid"},
     {"feedname": "la-dotd-511", "state": "louisiana", "org": "LaDOTD 511", "map": louisiana,
      "bases": ["https://maps.dotd.la.gov/gdw/rest/services/Road_Closures/511_Road_Closures/FeatureServer"],
-     "lines": 2, "points": 1, "key": "EventID"},
+     "lines": 2, "points": 1, "key": "EventID", "where": "EventStatus <> 'Ended'"},
 ]
 
 
@@ -150,11 +164,11 @@ def coords(geom):
     return []
 
 
-def query(get, base, layer):
+def query(get, base, layer, where="1=1"):
     """Every feature of one layer as GeoJSON features (1,000 per page)."""
     out, offset = [], 0
     while True:
-        q = urllib.parse.urlencode({"where": "1=1", "outFields": "*", "outSR": 4326, "f": "geojson",
+        q = urllib.parse.urlencode({"where": where, "outFields": "*", "outSR": 4326, "f": "geojson",
                                     "returnGeometry": "true", "resultOffset": offset, "resultRecordCount": 1000})
         data = get(f"{base}/{layer}/query?{q}")
         doc = json.loads(data.decode("utf-8-sig"))
@@ -188,7 +202,7 @@ def read(src, layers, now, simplify, clean_text, lookahead_days):
             k = text(p.get(src["key"]))
             if which == "points" and k and k in seen:
                 continue
-            ev = src["map"](p)
+            ev = src["map"](p, now)
             if not ev:
                 continue
             g = simplify(coords(f.get("geometry")))
@@ -202,7 +216,6 @@ def read(src, layers, now, simplify, clean_text, lookahead_days):
             if ev["s"] and ev["s"] > now + lookahead_days * 86400:
                 continue
             seen.add(k)
-            ev.pop("_open", None)
             out.append({
                 "id": f"{src['feedname']}:{ev['id'] or k or len(out)}"[:80],
                 "t": ev["t"], "imp": ev["imp"],
@@ -218,15 +231,19 @@ def read(src, layers, now, simplify, clean_text, lookahead_days):
 
 def fetch(feed, now, get, **kw):
     t0 = time.time()
-    last = None
-    for base in feed["bases"]:
+    last, best = None, None
+    where = feed.get("where", "1=1")
+    for base in feed["bases"]:  # some services have a second copy; keep the one with more in it
         try:
-            layers = {"lines": query(get, base, feed["lines"]), "points": query(get, base, feed["points"])}
+            layers = {"lines": query(get, base, feed["lines"], where), "points": query(get, base, feed["points"], where)}
         except Exception as e:  # noqa: BLE001 - try the other copy of the service
             last = f"{type(e).__name__}: {e}"
             continue
         if os.environ.get("ROADWORK_511_DEBUG"):
             for which, feats in layers.items():
-                describe(f"{feed['feedname']} {which}", feats)
-        return read(feed, layers, now, **kw), round(time.time() - t0, 1)
-    raise RuntimeError(last or "no answer")
+                describe(f"{feed['feedname']} {which} ({urllib.parse.urlsplit(base).netloc})", feats)
+        if best is None or sum(map(len, layers.values())) > sum(map(len, best.values())):
+            best = layers
+    if best is None:
+        raise RuntimeError(last or "no answer")
+    return read(feed, best, now, **kw), round(time.time() - t0, 1)
