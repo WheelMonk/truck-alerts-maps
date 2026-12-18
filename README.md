@@ -36,7 +36,7 @@ Try it without the FCC: see the local test usage at the top of the script.
 from [OpenCelliD](https://opencellid.org) (crowd-sourced cell positions). No public list says which towers carry
 mmWave radios, so the app treats these as "possible" and confirms real mmWave towers with the phone's own radio.
 Each cell's position is an average of where phones heard it, so a site can be a few hundred meters off. A carrier's
-cells within 150 m are one site, and sites of different carriers within 50 m are one shared tower; sites whose cells all have a short OpenCelliD range (400 m or less) with 3+ other 5G sites within 1 km are flagged `"m": 1` (more likely mmWave); US Census state outlines split them by state. Built by the
+cells within 150 m are one site, and sites of different carriers within 50 m are one shared tower; sites whose cells all have a short OpenCelliD range (800 m or less, below OpenCelliD's 1,000 m default, from 5+ samples) with 3+ other 5G sites within 1 km are flagged `"m": 1` (more likely mmWave); US Census state outlines split them by state. Built by the
 **5G sites** workflow (monthly, and Actions → 5G sites → Run workflow), which needs a free OpenCelliD API token
 saved as the repository secret `OPENCELLID_TOKEN`.
 
