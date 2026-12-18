@@ -25,8 +25,36 @@ import time
 URL = "https://cwwp2.dot.ca.gov/data/d{n}/lcs/lcsStatusD{n:02d}.json"
 DISTRICTS = range(1, 13)
 DIRS = {"north": "n", "south": "s", "east": "e", "west": "w", "north/south": "b", "east/west": "b"}
-CLOSURE = {"full": "closed", "lane": "some-closed", "one-way": "alternating", "alternating": "alternating"}
-SKIP_FACILITY = re.compile(r"ramp|connector|collector|frontage|shoulder|sidewalk|bike", re.I)
+# typeOfClosure: "Lane", "Full", "One-Way Traffic" (one lane, flaggers), "Alternating Lanes" (lanes
+# closed in turn), "Moving" (rolling lane closure, e.g. striping), "Traffic Break" (rolling slowdown).
+CLOSURE = {"full": "closed", "lane": "some-closed", "one-way traffic": "alternating", "one-way": "alternating",
+           "alternating lanes": "some-closed", "moving": "some-closed", "traffic break": "unknown"}
+# facility: "Mainline", "Conventional Hwy", "Toll Bridge", "Tunnels/Tubes" are kept.
+SKIP_FACILITY = re.compile(r"ramp|connector|collector|frontage|surface|rest area|ferry|sidewalk|bike|park", re.I)
+
+
+def lanes(text, total):
+    """lanesClosed text ("All", "2, RShoulder", "1, 2, 3", "Left HOV", "LShoulder, RShoulder") ->
+    (impact or None, lanes closed, side). Caltrans numbers lanes from the left (lane 1 = fast lane)."""
+    t = str(text or "").strip().lower()
+    if not t or t in ("null", "not reported"):
+        return None, 0, ""
+    if t == "all":
+        return "closed", 0, ""
+    parts = [p.strip() for p in t.split(",") if p.strip()]
+    nums = [int(p) for p in parts if p.isdigit()]
+    travel = len(nums) + sum(1 for p in parts if "hov" in p or "auxiliary" in p or "express" in p)
+    if not travel:
+        return ("open", 0, "") if all("shoulder" in p or "median" in p or "sidewalk" in p for p in parts) else (None, 0, "")
+    if total and travel >= total:
+        return "closed", 0, ""
+    side = ""
+    if nums and total:
+        left = sum(1 for n in nums if n <= total / 2)
+        side = "left" if left > len(nums) - left else "right" if left < len(nums) - left else ""
+    elif any("left" in p for p in parts):
+        side = "left"
+    return "some-closed", travel, side
 
 
 def feeds():
@@ -124,9 +152,12 @@ def read_events(doc, feed, now, simplify, clean_text, lookahead_days):
             continue
         kind = str(field(c, "typeOfClosure") or "").strip().lower()
         imp = CLOSURE.get(kind, "unknown")
-        lc, total = num(field(c, "lanesClosed")), num(field(c, "totalExistingLanes"))
-        if imp == "some-closed" and lc and total and lc >= total:
+        total = num(field(c, "totalExistingLanes"))
+        by_lanes, lc, side = lanes(field(c, "lanesClosed"), total)
+        if imp != "closed" and by_lanes == "closed":
             imp = "closed"
+        elif imp in ("some-closed", "unknown") and by_lanes:
+            imp = by_lanes
         begin, end = field(loc, "begin") or {}, field(loc, "end") or {}
         work = clean_text(field(c, "typeOfWork"))
         desc = clean_text(field(begin, "FreeFormDescription", "begin"))
@@ -137,9 +168,9 @@ def read_events(doc, feed, now, simplify, clean_text, lookahead_days):
             "t": "work-zone",
             "imp": imp,
             "rd": road(begin, "begin")[:80],
-            "dir": DIRS.get(str(field(loc, "travelFlowDirection") or "").strip().lower(), ""),
+            "dir": DIRS.get(re.sub(r"\s+", "", str(field(loc, "travelFlowDirection") or "")).lower(), ""),
             "lc": lc if imp == "some-closed" else 0,
-            "side": "",
+            "side": side if imp == "some-closed" else "",
             "v": 0,
             "s": s,
             "e": e,
