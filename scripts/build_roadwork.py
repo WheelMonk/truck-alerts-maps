@@ -345,7 +345,13 @@ def read_feed(doc, feed, now):
 def fetch_feed(feed, now):
     t0 = time.time()
     data = get(feed["url"])
-    events = read_feed(json.loads(data), feed, now)
+    try:
+        doc = json.loads(data)
+    except ValueError:
+        # Usually an HTML sign-in or error page: show its start (never the URL, which can hold a key).
+        head = re.sub(r"\s+", " ", data[:300].decode("utf-8", "replace"))
+        raise ValueError(f"not JSON ({len(data):,} bytes): {head[:160]}")
+    events = read_feed(doc, feed, now)
     return events, round(time.time() - t0, 1)
 
 
