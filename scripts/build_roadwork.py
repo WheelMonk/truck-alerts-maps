@@ -18,6 +18,9 @@ platform (Utah, Nevada, Arizona, Alaska, Connecticut, New York and a few more; s
 one free key per state, kept in the same secret as "511-<state>": "KEY". Their road work and
 closures are dropped where a WZDx feed already shows an event at the same spot.
 
+California's lane and road closures come from the Caltrans Lane Closure System, one file per
+district, no key (roadwork_caltrans.py); same same-spot rule as the 511 sites.
+
 Each event goes into the state whose outline (US Census cartographic boundary file) holds its first
 point. Events already over, or starting more than LOOKAHEAD_DAYS out, are dropped. Two feeds that
 publish the same work zone (Florida has two) keep one copy.
@@ -62,6 +65,7 @@ from datetime import datetime, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from build_cell_sites import bbox, census_outlines, inside  # noqa: E402
 import roadwork_511  # noqa: E402
+import roadwork_caltrans  # noqa: E402
 
 REGISTRY_URLS = [
     "https://data.transportation.gov/resource/69qe-yiui.json?$limit=1000",
@@ -396,7 +400,7 @@ def dedupe(events):
         a, b = ev["g"][0], ev["g"][-1]
         key = (round(a[0], 3), round(a[1], 3), round(b[0], 3), round(b[1], 3), ev["dir"], ev["s"] // 3600)
         old = best.get(key)
-        rank = lambda e: (e["imp"] == "closed", not e.get("_511"), len(e["g"]), bool(e["lc"]), bool(e["x"]))  # noqa: E731
+        rank = lambda e: (e["imp"] == "closed", not e.get("_extra"), len(e["g"]), bool(e["lc"]), bool(e["x"]))  # noqa: E731
         if old is None or rank(ev) > rank(old):
             best[key] = ev
     return list(best.values())
@@ -417,7 +421,7 @@ def near_wzdx(events):
 
     wz_any, wz_closed = set(), set()
     for ev in events:
-        if ev.get("_511"):
+        if ev.get("_extra"):
             continue
         c = cells(ev["g"])
         wz_any |= c
@@ -425,7 +429,7 @@ def near_wzdx(events):
             wz_closed |= c
     keep, dropped = [], 0
     for ev in events:
-        if ev.get("_511") and ev["t"] in ("work-zone", "closure"):
+        if ev.get("_extra") and ev["t"] in ("work-zone", "closure"):
             grid = wz_closed if ev["imp"] == "closed" else wz_any
             ends = [ev["g"][0], ev["g"][-1], ev["g"][len(ev["g"]) // 2]]
             if any((int(la // cell) + dy, int(lo // cell) + dx) in grid for la, lo in ends for dy in (-1, 0, 1) for dx in (-1, 0, 1)):
@@ -440,6 +444,10 @@ def fetch_511(feed, now):
                               lookahead_days=LOOKAHEAD_DAYS)
 
 
+def fetch_caltrans(feed, now):
+    return roadwork_caltrans.fetch(feed, now, get, simplify=simplify, clean_text=clean_text, lookahead_days=LOOKAHEAD_DAYS)
+
+
 def gz(obj):
     return gzip.compress(json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode(), 9, mtime=0)
 
@@ -452,6 +460,7 @@ def main():
     ap.add_argument("--states-file", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "states.json"))
     ap.add_argument("--feeds-file", help="local feed list instead of the registry")
     ap.add_argument("--geojson", help="comma-separated local feed files (test; no network for feeds)")
+    ap.add_argument("--caltrans", help="comma-separated Caltrans LCS district files (test; no network)")
     ap.add_argument("--events511", help="comma-separated state=file.json 511 event lists (test; no network)")
     ap.add_argument("--outlines", help="JSON {state name: rings} instead of the Census download (tests)")
     ap.add_argument("--now", type=int, default=0, help="pretend time, epoch seconds (tests)")
@@ -466,11 +475,20 @@ def main():
         states = [s for s in states if s["slug"] in want]
 
     statuses, events = [], []
-    if a.geojson:
-        for path in a.geojson.split(","):
+    if a.geojson or a.caltrans or a.events511:
+        for path in filter(None, (a.geojson or "").split(",")):
             feed = {"feedname": os.path.basename(path).split(".")[0], "org": "test", "url": path}
             evs = read_feed(json.load(open(path)), feed, now)
             statuses.append({"feed": feed["feedname"], "ok": True, "events": len(evs)})
+            events += evs
+        for path in (a.caltrans or "").split(","):
+            if not path:
+                continue
+            feed = dict(roadwork_caltrans.feeds()[0], feedname="caltrans-test")
+            evs = roadwork_caltrans.read_events(json.load(open(path, encoding="utf-8-sig")), feed, now, simplify, clean_text, LOOKAHEAD_DAYS)
+            for ev in evs:
+                ev["_extra"] = True
+            statuses.append({"feed": feed["feedname"], "state": "california", "ok": True, "events": len(evs)})
             events += evs
         for item in (a.events511 or "").split(","):
             if not item:
@@ -479,7 +497,7 @@ def main():
             feed = roadwork_511.split_overrides({"511-" + slug: "test"})[0][0]
             evs = roadwork_511.read_events(json.load(open(path)), feed, now, simplify, clean_text, parse_time, LOOKAHEAD_DAYS)
             for ev in evs:
-                ev["_511"] = True
+                ev["_extra"] = True
             statuses.append({"feed": feed["feedname"], "state": slug, "ok": True, "events": len(evs)})
             events += evs
     else:
@@ -500,20 +518,21 @@ def main():
                 log(f"{name}: no 511 site known for that state (known: {', '.join(roadwork_511.SITES)})")
             feeds = apply_overrides(feeds, parsed)
         feeds = [f for f in feeds if f.get("active", True) and f.get("url")]
-        log(f"{len(feeds)} active feeds, {len(feeds511)} 511 sites")
+        extra = feeds511 + roadwork_caltrans.feeds()
+        log(f"{len(feeds)} active feeds, {len(feeds511)} 511 sites, {len(extra) - len(feeds511)} Caltrans districts")
         with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
             futs = {pool.submit(fetch_feed, f, now): f for f in feeds}
-            futs.update({pool.submit(fetch_511, f, now): f for f in feeds511})
+            futs.update({pool.submit(fetch_511 if f["kind"] == "511" else fetch_caltrans, f, now): f for f in extra})
             for fut in concurrent.futures.as_completed(futs):
                 f = futs[fut]
                 st = {"feed": f["feedname"], "state": f.get("state", ""), "org": f.get("org", ""), "version": f.get("version", "")}
-                if f.get("kind") != "511" and not SUPPORTED_VERSION.match(st["version"] or "4"):
+                if not f.get("kind") and not SUPPORTED_VERSION.match(st["version"] or "4"):
                     st["note"] = "old format, read as v3"
                 try:
                     evs, secs = fut.result()
-                    if f.get("kind") == "511":
+                    if f.get("kind") in ("511", "caltrans"):
                         for ev in evs:
-                            ev["_511"] = True
+                            ev["_extra"] = True
                     st.update(ok=True, events=len(evs), seconds=secs)
                     events += evs
                 except Exception as e:  # noqa: BLE001 - one bad feed never stops the rest
@@ -525,9 +544,9 @@ def main():
     log(f"{before:,} events, {len(events):,} after removing duplicates")
     events, same_spot = near_wzdx(events)
     if same_spot:
-        log(f"{same_spot:,} 511 road work / closure events left out: a WZDx feed shows the same spot")
+        log(f"{same_spot:,} 511 / Caltrans road work and closure events left out: a WZDx feed shows the same spot")
     for ev in events:
-        ev.pop("_511", None)
+        ev.pop("_extra", None)
 
     outlines = json.load(open(a.outlines)) if a.outlines else census_outlines(a.work)
     boxes = {}
