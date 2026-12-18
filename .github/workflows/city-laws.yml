@@ -1,0 +1,63 @@
+name: City law bans
+
+# City and county law bans (guns, knives, kratom, hand-held phones) for the app's route laws card.
+# legal/city-laws.csv is hand-kept; scripts/build_city_laws.py adds each place's US Census outline
+# and puts one file in release "route-laws":
+#   city-laws.json         areas with outlines and rules (~1 MB)
+#   city-laws-index.json   counts and any CSV rows whose name wasn't found in the Census files
+# Phones download it by themselves about once a month.
+# Runs when the CSV changes on main, and on the 1st of January and July (new Census files, a nudge
+# to re-check the list). Doesn't touch the map pack manifests, so it has its own queue.
+#
+# Pushing a claude/** branch that changes the list, the script or this file runs a test build
+# (no publishing) that fails if any row wasn't found.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "30 9 1 1,7 *"
+  push:
+    branches: ["main", "claude/**"]
+    paths:
+      - legal/city-laws.csv
+      - scripts/build_city_laws.py
+      - .github/workflows/city-laws.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: city-laws
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: python3 scripts/build_city_laws.py --out out --work work
+
+      - name: Test build summary
+        if: github.ref != 'refs/heads/main'
+        run: |
+          cat out/city-laws-index.json
+          python3 -c '
+          import json
+          d = json.load(open("out/city-laws.json"))
+          for a in d["areas"]:
+              print(a["id"], a["bbox"], sum(len(r) // 2 for r in a["rings"]), "points", [r["topic"] for r in a["rules"]])
+          '
+          test "$(jq '.missing | length' out/city-laws-index.json)" = 0
+
+      - name: Publish
+        if: github.ref == 'refs/heads/main'
+        run: |
+          gh release view route-laws >/dev/null 2>&1 || gh release create route-laws --latest=false \
+            --title "Route laws: city and county bans" \
+            --notes "Hand-kept city and county law bans with US Census outlines (public domain). The app downloads city-laws.json by itself."
+          gh release upload route-laws out/city-laws.json out/city-laws-index.json --clobber
