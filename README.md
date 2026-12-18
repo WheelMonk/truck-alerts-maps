@@ -58,7 +58,10 @@ and some cities publish in one shared format. From those it writes `roadwork-<st
 closures, reduced speeds, start and end times) to the `roadwork-live` release, which phones download for their
 road work alerts. `roadwork-index.json` there lists each feed's status. It isn't part of the map packs, because it
 changes all day. Feeds that need a key you have go in the optional secret `WZDX_FEED_URLS`
-(see `.github/workflows/roadwork.yml`). Try it: `python3 scripts/build_roadwork.py --out /tmp/rw --geojson scripts/testdata/wzdx-sample.geojson`.
+(see `.github/workflows/roadwork.yml`). It also reads road closures, crashes and road work from the state 511
+sites that share the Iteris 511 platform (Utah, Nevada, Arizona, Alaska, Connecticut, New York, and Idaho,
+Wisconsin, Louisiana, Georgia), one free developer key per state, kept in the same secret as `"511-<state>": "KEY"`
+(`scripts/roadwork_511.py`). Try it: `python3 scripts/build_roadwork.py --out /tmp/rw --geojson scripts/testdata/wzdx-sample.geojson --events511 utah=scripts/testdata/511-sample-v2.json`.
 
 `valhalla_tiles.tar` is the offline routing graph. When every state is built, the workflow builds one
 graph for the whole country and cuts it into a piece per state (`scripts/cut_routing.py`), so the
@@ -81,3 +84,4 @@ Cell coverage: FCC National Broadband Map (public domain, US government work); c
 Elevation: Terrain Tiles on AWS Open Data (Mapzen), from SRTM and USGS 3DEP (public domain, US government work).
 5G sites: OpenCelliD (opencellid.org), licensed under CC BY-SA 4.0.
 Work zones: the state, toll road and city feeds listed in the USDOT WZDx Feed Registry (public agency data).
+Closures and crashes: state DOT 511 sites (UDOT Traffic, NVRoads, AZ511, Alaska 511, CTroads, 511NY and others), developer API.

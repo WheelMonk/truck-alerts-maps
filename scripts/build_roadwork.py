@@ -13,6 +13,11 @@ show up in the status file. Secret WZDX_FEED_URLS (JSON {"feedname": "full url"}
 feeds, e.g. a SmarterRoads link with a personal token. A copy of the last registry is kept in the
 work folder and used when the registry itself is down.
 
+Also reads closures, crashes and road work from the state 511 sites on the shared Iteris 511
+platform (Utah, Nevada, Arizona, Alaska, Connecticut, New York and a few more; see roadwork_511.py),
+one free key per state, kept in the same secret as "511-<state>": "KEY". Their road work and
+closures are dropped where a WZDx feed already shows an event at the same spot.
+
 Each event goes into the state whose outline (US Census cartographic boundary file) holds its first
 point. Events already over, or starting more than LOOKAHEAD_DAYS out, are dropped. Two feeds that
 publish the same work zone (Florida has two) keep one copy.
@@ -22,7 +27,8 @@ Output (in --out):
   roadwork-index.json       generated time, per-state count + sha256, per-feed status
 Event fields (short keys keep phone files small):
   id   stable id (feed name + the feed's id)
-  t    "work-zone" | "restriction"   (WZDx "detour" events, the detour routes, are left out)
+  t    "work-zone" | "restriction" | "closure" | "incident"   (the last two only from 511 sites;
+       WZDx "detour" events, the detour routes, are left out)
   imp  vehicle impact: "closed", "some-closed", "alternating", "shift", "open", "unknown"
   rd   road names joined with " / "     dir  "n","s","e","w","b" (both),"in","out" or ""
   lc   lanes closed (count, when the feed lists lanes)   side  "left" | "right" | "" (merge side)
@@ -35,6 +41,7 @@ Usage:
   build_roadwork.py --out out/ [--work work/] [--states virginia,maryland]
   build_roadwork.py --out out/ --feeds-file my-feeds.json      (local test: [{feedname,url,...}])
   build_roadwork.py --out out/ --geojson a.geojson,b.geojson  (local test: read files, no network)
+  build_roadwork.py --out out/ --geojson a.geojson --events511 utah=ut.json   (local test, 511 list)
 Python standard library only.
 """
 import argparse
@@ -54,6 +61,7 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from build_cell_sites import bbox, census_outlines, inside  # noqa: E402
+import roadwork_511  # noqa: E402
 
 REGISTRY_URLS = [
     "https://data.transportation.gov/resource/69qe-yiui.json?$limit=1000",
@@ -382,15 +390,54 @@ def fetch_feed(feed, now):
 
 
 def dedupe(events):
-    """Same road event from two feeds: keep the one with more detail."""
+    """Same road event from two feeds: keep a full closure first, then WZDx over 511, then more detail."""
     best = {}
     for ev in events:
         a, b = ev["g"][0], ev["g"][-1]
         key = (round(a[0], 3), round(a[1], 3), round(b[0], 3), round(b[1], 3), ev["dir"], ev["s"] // 3600)
         old = best.get(key)
-        if old is None or (len(ev["g"]), bool(ev["lc"]), bool(ev["x"])) > (len(old["g"]), bool(old["lc"]), bool(old["x"])):
+        rank = lambda e: (e["imp"] == "closed", not e.get("_511"), len(e["g"]), bool(e["lc"]), bool(e["x"]))  # noqa: E731
+        if old is None or rank(ev) > rank(old):
             best[key] = ev
     return list(best.values())
+
+
+def near_wzdx(events):
+    """Drops 511 road work and closures that a WZDx feed already shows at the same spot (within about
+    200 m), keeping a 511 full closure where the WZDx event there isn't one. Crashes are always kept."""
+    cell = 0.002  # degrees, about 200 m north-south
+
+    def cells(g, step_m=100):
+        out = set()
+        for (a, b), (c, d) in zip(g, g[1:] or g):
+            n = max(1, int(math.hypot((c - a) * 110540, (d - b) * 111320 * math.cos(math.radians(a))) // step_m))
+            for i in range(n + 1):
+                out.add((int((a + (c - a) * i / n) // cell), int((b + (d - b) * i / n) // cell)))
+        return out
+
+    wz_any, wz_closed = set(), set()
+    for ev in events:
+        if ev.get("_511"):
+            continue
+        c = cells(ev["g"])
+        wz_any |= c
+        if ev["imp"] == "closed":
+            wz_closed |= c
+    keep, dropped = [], 0
+    for ev in events:
+        if ev.get("_511") and ev["t"] in ("work-zone", "closure"):
+            grid = wz_closed if ev["imp"] == "closed" else wz_any
+            ends = [ev["g"][0], ev["g"][-1], ev["g"][len(ev["g"]) // 2]]
+            if any((int(la // cell) + dy, int(lo // cell) + dx) in grid for la, lo in ends for dy in (-1, 0, 1) for dx in (-1, 0, 1)):
+                dropped += 1
+                continue
+        keep.append(ev)
+    return keep, dropped
+
+
+def fetch_511(feed, now):
+    return roadwork_511.fetch(feed, now, get, simplify=simplify, clean_text=clean_text, iso_time=parse_time,
+                              lookahead_days=LOOKAHEAD_DAYS)
 
 
 def gz(obj):
@@ -405,6 +452,7 @@ def main():
     ap.add_argument("--states-file", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "states.json"))
     ap.add_argument("--feeds-file", help="local feed list instead of the registry")
     ap.add_argument("--geojson", help="comma-separated local feed files (test; no network for feeds)")
+    ap.add_argument("--events511", help="comma-separated state=file.json 511 event lists (test; no network)")
     ap.add_argument("--outlines", help="JSON {state name: rings} instead of the Census download (tests)")
     ap.add_argument("--now", type=int, default=0, help="pretend time, epoch seconds (tests)")
     a = ap.parse_args()
@@ -424,8 +472,19 @@ def main():
             evs = read_feed(json.load(open(path)), feed, now)
             statuses.append({"feed": feed["feedname"], "ok": True, "events": len(evs)})
             events += evs
+        for item in (a.events511 or "").split(","):
+            if not item:
+                continue
+            slug, path = item.split("=", 1)
+            feed = roadwork_511.split_overrides({"511-" + slug: "test"})[0][0]
+            evs = roadwork_511.read_events(json.load(open(path)), feed, now, simplify, clean_text, parse_time, LOOKAHEAD_DAYS)
+            for ev in evs:
+                ev["_511"] = True
+            statuses.append({"feed": feed["feedname"], "state": slug, "ok": True, "events": len(evs)})
+            events += evs
     else:
         feeds = json.load(open(a.feeds_file)) if a.feeds_file else load_registry(a.work)
+        feeds511 = []
         overrides = os.environ.get("WZDX_FEED_URLS", "").strip()
         if overrides:
             try:
@@ -436,18 +495,25 @@ def main():
                 # Never print the secret itself: it holds keys. Say where it breaks so it can be fixed.
                 log(f"WZDX_FEED_URLS isn't valid JSON ({str(e).split(':')[0]}; at character {getattr(e, 'pos', '?')}). Using the registry links only.")
                 parsed = {}
+            feeds511, parsed, unknown = roadwork_511.split_overrides(parsed)
+            for name in unknown:
+                log(f"{name}: no 511 site known for that state (known: {', '.join(roadwork_511.SITES)})")
             feeds = apply_overrides(feeds, parsed)
         feeds = [f for f in feeds if f.get("active", True) and f.get("url")]
-        log(f"{len(feeds)} active feeds")
+        log(f"{len(feeds)} active feeds, {len(feeds511)} 511 sites")
         with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
             futs = {pool.submit(fetch_feed, f, now): f for f in feeds}
+            futs.update({pool.submit(fetch_511, f, now): f for f in feeds511})
             for fut in concurrent.futures.as_completed(futs):
                 f = futs[fut]
                 st = {"feed": f["feedname"], "state": f.get("state", ""), "org": f.get("org", ""), "version": f.get("version", "")}
-                if not SUPPORTED_VERSION.match(st["version"] or "4"):
+                if f.get("kind") != "511" and not SUPPORTED_VERSION.match(st["version"] or "4"):
                     st["note"] = "old format, read as v3"
                 try:
                     evs, secs = fut.result()
+                    if f.get("kind") == "511":
+                        for ev in evs:
+                            ev["_511"] = True
                     st.update(ok=True, events=len(evs), seconds=secs)
                     events += evs
                 except Exception as e:  # noqa: BLE001 - one bad feed never stops the rest
@@ -457,6 +523,11 @@ def main():
     before = len(events)
     events = dedupe(events)
     log(f"{before:,} events, {len(events):,} after removing duplicates")
+    events, same_spot = near_wzdx(events)
+    if same_spot:
+        log(f"{same_spot:,} 511 road work / closure events left out: a WZDx feed shows the same spot")
+    for ev in events:
+        ev.pop("_511", None)
 
     outlines = json.load(open(a.outlines)) if a.outlines else census_outlines(a.work)
     boxes = {}
@@ -476,7 +547,7 @@ def main():
             continue
         per_state[slug].append(ev)
 
-    index = {"format": 1, "generated": now, "source": "USDOT WZDx Feed Registry and the state/local feeds it lists",
+    index = {"format": 1, "generated": now, "source": "USDOT WZDx Feed Registry and the state/local feeds it lists; state 511 sites",
              "unplaced": unplaced, "states": {}, "feeds": sorted(statuses, key=lambda s: s["feed"])}
     for slug, evs in per_state.items():
         evs.sort(key=lambda e: e["id"])
