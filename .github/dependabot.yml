@@ -1,0 +1,8 @@
+# Keeps the pinned GitHub Actions (exact commit ids in .github/workflows) up to date with
+# reviewed pull requests, so pinning doesn't mean falling behind on fixes.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

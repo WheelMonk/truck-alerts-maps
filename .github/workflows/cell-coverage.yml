@@ -22,7 +22,7 @@ on:
     - cron: "0 9 20 * *" # the 20th of each month; unchanged states are skipped
 
 permissions:
-  contents: write
+  contents: read
 
 # One shared queue for every workflow that rewrites the <slug>.json pack manifests,
 # so two of them never patch the same manifest at once. GitHub keeps one run going
@@ -40,7 +40,7 @@ jobs:
       FCC_USERNAME: ${{ secrets.FCC_USERNAME }}
       FCC_API_TOKEN: ${{ secrets.FCC_API_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Check the FCC sign-in
         run: |
           if [ -z "$FCC_USERNAME" ] || [ -z "$FCC_API_TOKEN" ]; then
@@ -50,7 +50,7 @@ jobs:
       - run: pip install -q h3 numpy
       - name: List the FCC's newest coverage files
         run: python3 scripts/build_coverage.py list --out listing.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: fcc-listing
           path: listing.json
@@ -67,6 +67,8 @@ jobs:
           echo "matrix={\"state\":$M}" >> "$GITHUB_OUTPUT"
 
   refresh:
+    permissions:
+      contents: write
     needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -81,8 +83,8 @@ jobs:
       REGION: ${{ matrix.state.slug }}
       GEOFABRIK: ${{ matrix.state.geofabrik }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: fcc-listing
       - run: pip install -q h3 numpy
