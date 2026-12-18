@@ -165,6 +165,7 @@ def apply_overrides(feeds, overrides):
     """WZDX_FEED_URLS secret: {"feedname": "url"} replaces that feed's url or adds a feed."""
     by_name = {f["feedname"]: f for f in feeds}
     for name, url in overrides.items():
+        url = url.strip().replace("&amp;", "&")  # links copied from a web page sometimes keep the HTML escape
         if name in by_name:
             by_name[name]["url"] = url
             by_name[name]["active"] = True
