@@ -1,0 +1,40 @@
+{
+  "format": 1,
+  "updated": "2026-12-18",
+  "note": "Live 911 call lists published by counties and cities. Keep in step with incident-feeds.json in WheelMonk/truck-alerts-maps (the app downloads that copy weekly and falls back to this one).",
+  "feeds": [
+    {
+      "id": "va-henrico-police",
+      "name": "Henrico County Police active calls",
+      "state": "VA",
+      "lat": 37.55, "lon": -77.40, "radiusKm": 25,
+      "zone": "America/New_York",
+      "type": "html",
+      "url": "https://activecalls.henrico.gov/",
+      "fields": { "id": "CAD Number", "type": "Incident", "location": "Location", "time": "Time Received" },
+      "page": "https://henrico.gov/public-data/active-police-calls/"
+    },
+    {
+      "id": "ca-sf-police",
+      "name": "San Francisco police dispatched calls",
+      "state": "CA",
+      "lat": 37.76, "lon": -122.44, "radiusKm": 12,
+      "zone": "America/Los_Angeles",
+      "type": "socrata",
+      "url": "https://data.sfgov.org/resource/gnap-fj3t.json?$order=received_datetime%20DESC&$limit=300",
+      "fields": { "id": "cad_number", "type": "call_type_final_desc|call_type_original_desc", "location": "intersection_name", "time": "received_datetime", "point": "intersection_point" },
+      "page": "https://data.sfgov.org/d/gnap-fj3t"
+    },
+    {
+      "id": "wa-seattle-fire",
+      "name": "Seattle Fire 911 calls",
+      "state": "WA",
+      "lat": 47.61, "lon": -122.33, "radiusKm": 20,
+      "zone": "America/Los_Angeles",
+      "type": "socrata",
+      "url": "https://data.seattle.gov/resource/kzjm-xkqj.json?$order=datetime%20DESC&$limit=200",
+      "fields": { "id": "incident_number", "type": "type", "location": "address", "time": "datetime", "lat": "latitude", "lon": "longitude" },
+      "page": "https://data.seattle.gov/d/kzjm-xkqj"
+    }
+  ]
+}
