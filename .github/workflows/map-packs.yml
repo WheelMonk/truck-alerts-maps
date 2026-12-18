@@ -21,6 +21,9 @@ name: Map packs
 #                         sign-in); a map build keeps the published file.
 #   5g_sites.json       - 5G cell sites for mmWave tower alerts (OpenCelliD, CC BY-SA 4.0; scripts/build_cell_sites.py).
 #                         Built only by cell-sites.yml (it needs an OpenCelliD token); a map build keeps the published file.
+#   radio_frequencies.json.gz - licensed two-way radio transmitters (base stations, repeaters) and who holds them
+#                         (FCC ULS land mobile licenses; scripts/build_frequencies.py), for the nearby frequencies
+#                         report. Built only by radio-frequencies.yml; a map build keeps the published file.
 #   elevation.zip       - ground height about every 90 m (Terrain Tiles: SRTM, USGS 3DEP; scripts/build_elevation.py), for
 #                         the app's route elevation report and hill-adjusted mpg. Built only by elevation.yml;
 #                         a map build keeps the published file.
@@ -256,6 +259,16 @@ jobs:
             echo "No 5G sites published for this state yet."
           fi
 
+      - name: Radio frequencies (kept from the published pack)
+        continue-on-error: true
+        run: |
+          # Made by the Radio frequencies workflow, not here; keep it so this build doesn't drop it.
+          if gh release download "pack-$REGION" -p "$REGION-radio-frequencies.json.gz" -D /tmp/oldfreq 2>/dev/null; then
+            cp "/tmp/oldfreq/$REGION-radio-frequencies.json.gz" pack/radio_frequencies.json.gz
+          else
+            echo "No radio frequencies published for this state yet."
+          fi
+
       - name: Elevation (kept from the published pack)
         continue-on-error: true
         run: |
@@ -313,7 +326,7 @@ jobs:
 
           # Split anything over the part size, and describe it all in the manifest.
           FILES='[]'
-          for f in map.pmtiles valhalla_tiles.tar search.sqlite crash_hotspots.json alpr_cameras.json cell_coverage.bin 5g_sites.json elevation.zip assets.zip; do
+          for f in map.pmtiles valhalla_tiles.tar search.sqlite crash_hotspots.json alpr_cameras.json cell_coverage.bin 5g_sites.json radio_frequencies.json.gz elevation.zip assets.zip; do
             [ -f "pack/$f" ] || continue
             SIZE=$(stat -c %s "pack/$f"); SHA=$(sha256sum "pack/$f" | cut -d' ' -f1)
             BASE="$REGION-${f//_/-}"

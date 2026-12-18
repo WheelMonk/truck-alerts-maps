@@ -45,6 +45,14 @@ saved as the repository secret `OPENCELLID_TOKEN`.
 checks and merges them nightly (`scripts/mmwave_master.py`) into `mmwave-towers.json.gz` (about 45 bytes a tower before gzip) in the `mmwave-master` release,
 which every phone downloads, and closes each issue with the result. Phone ids stay in `mmwave-state.json`, which only the workflow reads.
 
+`radio_frequencies.json.gz` lists licensed two-way radio transmitters (base stations, repeaters and control stations,
+25 to 1000 MHz) with the agency, business or organization that holds each license, the transmitter's spot, its station
+class, power and emission type (analog FM, P25, DMR and so on), for the app's nearby frequencies report. Built by
+`scripts/build_frequencies.py` from the FCC's Universal Licensing System (the weekly private land mobile file,
+`l_LMpriv.zip`, active licenses only) by the **Radio frequencies** workflow (monthly, and Actions → Radio frequencies →
+Run workflow); no key needed. Federal agencies (licensed through NTIA, not the FCC) and trunked talkgroups aren't in it.
+Try it: download `l_LMpriv.zip` and run `python3 scripts/build_frequencies.py --zip l_LMpriv.zip --states delaware --out /tmp/f`.
+
 `elevation.zip` holds the ground height about every 90 m over the state (one standard `.hgt` file per 1-degree
 square), for the app's elevation report on a planned route (total climb and descent, steepest grades, a height chart)
 and its estimate of how the hills change the truck's mpg. Built by `scripts/build_elevation.py` from
@@ -83,6 +91,7 @@ Crash data: NHTSA Fatality Analysis Reporting System (public domain, US governme
 Virginia Department of Transportation crash data.
 Cell coverage: FCC National Broadband Map (public domain, US government work); carriers' own filings, not drive tests.
 Elevation: Terrain Tiles on AWS Open Data (Mapzen), from SRTM and USGS 3DEP (public domain, US government work).
+Radio frequencies: FCC Universal Licensing System (public domain, US government work); licensees' own filings.
 5G sites: OpenCelliD (opencellid.org), licensed under CC BY-SA 4.0.
 Work zones: the state, toll road and city feeds listed in the USDOT WZDx Feed Registry (public agency data).
 Closures and crashes: state DOT 511 sites (UDOT Traffic, NVRoads, AZ511, Alaska 511, CTroads, 511NY and others), developer API.
