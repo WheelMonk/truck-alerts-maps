@@ -395,6 +395,12 @@ def main():
                 paths.append(p)
     cells = read_cells(paths)
     log(f"{len(cells):,} 5G cells")
+    rs = sorted(c["range"] for c in cells if c["range"] > 0)
+    if rs:
+        pct = {q: rs[min(len(rs) - 1, int(len(rs) * q / 100))] for q in (1, 5, 10, 25, 50, 75, 90)}
+        log(f"cell range (m): {len(cells) - len(rs):,} unknown; percentiles " + ", ".join(f"p{q}={v}" for q, v in pct.items()))
+        samp = sorted(c["samples"] for c in cells)
+        log(f"samples per cell: p10={samp[len(samp) // 10]}, p50={samp[len(samp) // 2]}, p90={samp[len(samp) * 9 // 10]}")
     towers = sites(cells)
     log(f"{len(towers):,} 5G towers, {sum(1 for t in towers if t.get('m')):,} more likely mmWave")
 
