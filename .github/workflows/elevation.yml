@@ -63,13 +63,15 @@ jobs:
           if ! gh release view "pack-$REGION" >/dev/null 2>&1; then
             echo "$REGION: no map pack published yet, skipped"; touch work/skip; exit 0
           fi
-          # The state's outline picks the 1-degree tiles; the bounding box from states.json is the fallback.
-          if curl -sfL --retry 8 --retry-delay 30 --retry-all-errors "https://download.geofabrik.de/$GEOFABRIK.poly" -o "work/$REGION.poly"; then
+          # The state's outline picks the 1-degree tiles. Geofabrik sometimes refuses Actions runners; then the
+          # bounding box from states.json or the published manifest is used (a few more sea or border squares).
+          if curl -sfL --retry 4 --retry-delay 30 --retry-all-errors "https://download.geofabrik.de/$GEOFABRIK.poly" -o "work/$REGION.poly"; then
             python3 scripts/build_elevation.py --poly "work/$REGION.poly" --out work/elevation.zip
-          elif [ -n "$BBOX" ]; then
-            python3 scripts/build_elevation.py --bbox="$BBOX" --out work/elevation.zip
           else
-            echo "::error::Couldn't get the $REGION outline from Geofabrik"; exit 1
+            [ -n "$BBOX" ] || BBOX=$(gh release download "pack-$REGION" -p "$REGION.json" -O - | jq -r '.bbox // empty | map(tostring) | join(",")')
+            [ -n "$BBOX" ] || { echo "::error::No outline or bounding box for $REGION"; exit 1; }
+            echo "Geofabrik refused the outline; using the bounding box $BBOX"
+            python3 scripts/build_elevation.py --bbox="$BBOX" --out work/elevation.zip
           fi
 
       - name: Add it to the published map pack
