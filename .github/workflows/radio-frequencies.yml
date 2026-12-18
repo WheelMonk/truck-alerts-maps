@@ -1,0 +1,65 @@
+name: Radio frequencies
+
+# Adds radio_frequencies.json.gz (licensed two-way radio base stations and repeaters, with the agency,
+# business or organization holding each license) to each published state map pack, without rebuilding
+# the maps. The app uses it for its nearby frequencies report.
+# Source: FCC Universal Licensing System, weekly complete file for private land mobile radio
+# (l_LMpriv.zip, public data, no key needed); see scripts/build_frequencies.py.
+# Runs monthly and only uploads states whose file changed.
+# Run it from the Actions tab: Radio frequencies -> Run workflow, with "all" or a list like "virginia,maryland".
+
+on:
+  workflow_dispatch:
+    inputs:
+      states:
+        description: "States to refresh: all, or slugs separated by commas"
+        default: all
+  schedule:
+    - cron: "0 9 15 * *" # the 15th of each month
+
+permissions:
+  contents: write
+
+# One shared queue for every workflow that rewrites the <slug>.json pack manifests,
+# so two of them never patch the same manifest at once. GitHub keeps one run going
+# and one waiting per group: a third run cancels the waiting one (re-run it by hand).
+concurrency:
+  group: pack-manifests
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build frequency lists
+        env:
+          WANT: ${{ inputs.states || 'all' }}
+        run: python3 scripts/build_frequencies.py --download --work work --states "$WANT" --out freqs
+
+      - name: Add them to the published map packs
+        run: |
+          for f in freqs/*.json.gz; do
+            REGION=$(basename "$f" .json.gz); TAG="pack-$REGION"; ASSET="$REGION-radio-frequencies.json.gz"
+            rm -rf /tmp/m && mkdir /tmp/m
+            if ! gh release download "$TAG" -p "$REGION.json" -D /tmp/m 2>/dev/null; then
+              echo "$REGION: no map pack published yet, skipped"; continue
+            fi
+            SIZE=$(stat -c %s "$f"); SHA=$(sha256sum "$f" | cut -d' ' -f1)
+            if jq -e --arg h "$SHA" '.files[] | select(.path == "radio_frequencies.json.gz" and .sha256 == $h)' "/tmp/m/$REGION.json" >/dev/null; then
+              echo "$REGION: unchanged"; continue
+            fi
+            cp "$f" "/tmp/$ASSET"
+            gh release upload "$TAG" "/tmp/$ASSET" --clobber
+            # Then the manifest, so a phone never sees a checksum for a file that isn't there yet.
+            jq --arg p radio_frequencies.json.gz --argjson s "$SIZE" --arg h "$SHA" --arg a "$ASSET" \
+              '.files = ([.files[] | select(.path != $p)] + [{path: $p, size: $s, sha256: $h, parts: [$a], unzip: false}])
+               | .bytes = (.files | map(.size) | add) | .frequencies_built = (now | todate)' \
+              "/tmp/m/$REGION.json" > "/tmp/$REGION.json"
+            gh release upload "$TAG" "/tmp/$REGION.json" --clobber
+            echo "$REGION: $(gzip -dc "$f" | jq '.sites | length') transmitter sites published"
+          done
