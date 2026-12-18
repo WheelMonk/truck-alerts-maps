@@ -56,8 +56,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from build_cell_sites import bbox, census_outlines, inside  # noqa: E402
 
 REGISTRY_URLS = [
-    "https://data.transportation.gov/api/views/69qe-yiui/rows.json?accessType=DOWNLOAD",
     "https://data.transportation.gov/resource/69qe-yiui.json?$limit=1000",
+    "https://data.transportation.gov/api/views/69qe-yiui/rows.json?accessType=DOWNLOAD",  # gone (410) since 2026-12
 ]
 UA = "TruckAlertsMaps/1.0 (work zone alerts; github.com/WheelMonk/truck-alerts-maps)"
 LOOKAHEAD_DAYS = 7
@@ -428,7 +428,15 @@ def main():
         feeds = json.load(open(a.feeds_file)) if a.feeds_file else load_registry(a.work)
         overrides = os.environ.get("WZDX_FEED_URLS", "").strip()
         if overrides:
-            feeds = apply_overrides(feeds, json.loads(overrides))
+            try:
+                parsed = json.loads(overrides)
+                if not isinstance(parsed, dict):
+                    raise ValueError("not a {...} object")
+            except ValueError as e:
+                # Never print the secret itself: it holds keys. Say where it breaks so it can be fixed.
+                log(f"WZDX_FEED_URLS isn't valid JSON ({str(e).split(':')[0]}; at character {getattr(e, 'pos', '?')}). Using the registry links only.")
+                parsed = {}
+            feeds = apply_overrides(feeds, parsed)
         feeds = [f for f in feeds if f.get("active", True) and f.get("url")]
         log(f"{len(feeds)} active feeds")
         with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
