@@ -24,8 +24,12 @@ on:
 permissions:
   contents: write
 
+# One shared queue for every workflow that rewrites the <slug>.json pack manifests,
+# so two of them never patch the same manifest at once. GitHub keeps one run going
+# and one waiting per group: a third run cancels the waiting one (re-run it by hand).
 concurrency:
-  group: cell-coverage
+  group: pack-manifests
+  cancel-in-progress: false
 
 jobs:
   plan:
