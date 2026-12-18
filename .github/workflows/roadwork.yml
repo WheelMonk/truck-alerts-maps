@@ -3,7 +3,8 @@ name: Work zones
 # Live work zones, road closures and crashes for the app's road alerts. Every hour this reads each
 # feed in USDOT's WZDx Feed Registry (state DOTs, toll roads, some cities; about 35 states) and
 # the state 511 sites we have keys for (scripts/roadwork_511.py) and California's Caltrans lane
-# closure files (scripts/roadwork_caltrans.py, no key),
+# closure files (scripts/roadwork_caltrans.py, no key) and the Maryland, Maine and Louisiana
+# closure map services (scripts/roadwork_arcgis.py, no key),
 # makes one small file per state and puts it in release "roadwork-live":
 #   roadwork-<state>.json.gz   the events (only uploaded when they changed)
 #   roadwork-index.json        per-state counts and every feed's status (ok / error)
@@ -32,6 +33,7 @@ on:
       - scripts/build_roadwork.py
       - scripts/roadwork_511.py
       - scripts/roadwork_caltrans.py
+      - scripts/roadwork_arcgis.py
       - .github/workflows/roadwork.yml
 
 permissions:
@@ -74,7 +76,7 @@ jobs:
         run: |
           jq -r '.feeds[] | "\(.feed)\t\(.state)\t\(if .ok then "ok" else "FAILED" end)\t\(.events)\t\(.error // "")"' out/roadwork-index.json | column -t -s $'\t'
           jq -r '.states | to_entries | map(select(.value.events > 0)) | sort_by(-.value.events)[] | "\(.key)\t\(.value.events)\t\(.value.bytes)"' out/roadwork-index.json
-          for s in california utah nevada arizona alaska connecticut new-york texas; do
+          for s in california louisiana maryland maine utah texas; do
             zcat "out/roadwork-$s.json.gz" | python3 -c '
           import json, sys, collections
           d = json.load(sys.stdin)["events"]
