@@ -18,7 +18,8 @@ How cells become sites:
   3. Sites of different carriers within SHARED_TOWER_M are one tower (shared towers are common),
      listing every carrier on it.
   4. Towers that look like mmWave small cells get "m": 1 ("more likely"): every cell on them has a
-     short OpenCelliD range (at most SHORT_RANGE_M, where a range is known) and at least
+     short OpenCelliD range (at most SHORT_RANGE_M, below OpenCelliD's 1,000 m default, from at
+     least MIN_SITE_SAMPLES samples) and at least
      DENSE_NEIGHBOURS other 5G towers stand within DENSE_RADIUS_M (mmWave is built in dense
      downtowns, stadiums and the like). A guess from public data, not a confirmation.
   5. Each tower goes into the state whose outline holds it. Outlines come from the US Census
@@ -60,7 +61,10 @@ UA = "TruckAlertsMaps/1.0 (5G site builder; github.com/WheelMonk/truck-alerts-ma
 SAME_SITE_M = 150.0
 SHARED_TOWER_M = 50.0
 MAX_AGE_YEARS = 3
-SHORT_RANGE_M = 400
+# OpenCelliD's range for 5G cells sits at its 1,000 m default for most cells (p10-p50 = 1000 in the
+# 2026-12-18 data; p5 = 880, p1 = 548), so "short" means measured below that, from enough samples.
+SHORT_RANGE_M = 800
+MIN_SITE_SAMPLES = 5
 DENSE_RADIUS_M = 1000.0
 DENSE_NEIGHBOURS = 3
 US_BBOX = (-180.0, 17.5, -64.0, 72.0)  # lon/lat box around the 50 states + DC (+ Puerto Rico, dropped by outlines)
@@ -207,21 +211,26 @@ def sites(cells):
             "lon": round(head["lon"], 5),
             "c": ", ".join(names),
             "n": sum(s["cells"] for s in g),
-            "_short": all(0 < s["max_range"] <= SHORT_RANGE_M for s in g),
+            "_range": max(s["max_range"] for s in g),
+            "_samples": sum(s["samples"] for s in g),
         })
+    try_thresholds(towers)
     mark_likely(towers)
+    for t in towers:
+        t.pop("_range"); t.pop("_samples")
     towers.sort(key=lambda t: (t["lat"], t["lon"]))
     return towers
 
 
-def mark_likely(towers):
+def mark_likely(towers, short_range_m=None):
     """Sets "m": 1 on short-range towers with enough 5G neighbours (see step 4 above)."""
+    short_range_m = short_range_m or SHORT_RANGE_M
     cell_deg = DENSE_RADIUS_M / 111000.0
     grid = {}
     for i, t in enumerate(towers):
         grid.setdefault((int(t["lat"] // cell_deg), int(t["lon"] // cell_deg)), []).append(i)
     for i, t in enumerate(towers):
-        short = t.pop("_short")
+        short = 0 < t["_range"] <= short_range_m and t["_samples"] >= MIN_SITE_SAMPLES
         if not short:
             continue
         gy, gx = int(t["lat"] // cell_deg), int(t["lon"] // cell_deg)
@@ -233,6 +242,16 @@ def mark_likely(towers):
                         near += 1
         if near >= DENSE_NEIGHBOURS:
             t["m"] = 1
+
+
+def try_thresholds(towers):
+    """Logs how many towers each short-range threshold would flag, for tuning."""
+    out = []
+    for r in (500, 600, 700, 800, 900, 999):
+        trial = [dict(t) for t in towers]
+        mark_likely(trial, r)
+        out.append(f"{r} m: {sum(1 for t in trial if t.get('m')):,}")
+    log("flagged at short-range thresholds: " + ", ".join(out))
 
 
 def read_poly(path):
