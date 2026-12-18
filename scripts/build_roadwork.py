@@ -48,6 +48,7 @@ import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
@@ -161,11 +162,25 @@ def load_registry(work):
     sys.exit("WZDx registry unreachable and no saved copy")
 
 
+def smarterroads_url(url, registry_url):
+    """A VDOT SmarterRoads portal link (smarterroads.vdot.virginia.gov/dataset/detail?...&tokenStringParam=T)
+    opens the website, not the data. The data is on the gateway the registry lists, with token=T."""
+    q = urllib.parse.urlsplit(url)
+    if "smarterroads" not in q.netloc or "tokenStringParam" not in q.query:
+        return url
+    token = urllib.parse.parse_qs(q.query).get("tokenStringParam", [""])[0]
+    base = registry_url or "https://data.511-atis-ttrip-prod.iteriscloud.com/smarterRoads/workzone/workZoneJSON/current/workZone.json"
+    b = urllib.parse.urlsplit(base)
+    params = [(k, v) for k, v in urllib.parse.parse_qsl(b.query) if k not in ("token", "tokenStringParam")] + [("token", token)]
+    return urllib.parse.urlunsplit((b.scheme, b.netloc, b.path, urllib.parse.urlencode(params), ""))
+
+
 def apply_overrides(feeds, overrides):
     """WZDX_FEED_URLS secret: {"feedname": "url"} replaces that feed's url or adds a feed."""
     by_name = {f["feedname"]: f for f in feeds}
     for name, url in overrides.items():
         url = url.strip().replace("&amp;", "&")  # links copied from a web page sometimes keep the HTML escape
+        url = smarterroads_url(url, by_name.get(name, {}).get("url", ""))
         if name in by_name:
             by_name[name]["url"] = url
             by_name[name]["active"] = True
