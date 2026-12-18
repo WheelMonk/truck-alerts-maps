@@ -85,3 +85,10 @@ Elevation: Terrain Tiles on AWS Open Data (Mapzen), from SRTM and USGS 3DEP (pub
 5G sites: OpenCelliD (opencellid.org), licensed under CC BY-SA 4.0.
 Work zones: the state, toll road and city feeds listed in the USDOT WZDx Feed Registry (public agency data).
 Closures and crashes: state DOT 511 sites (UDOT Traffic, NVRoads, AZ511, Alaska 511, CTroads, 511NY and others), developer API.
+
+**Aircraft watch list** (release `aircraft-watchlist`, `aircraft-watchlist.json.gz`): government and surveillance
+aircraft by ICAO hex address (police, DHS / CBP, FBI and other Justice Department front companies, military, other
+government, plus air ambulance / firefighting / survey / TV news aircraft that circle for harmless reasons). Built weekly
+by the **Aircraft watch list** workflow from [plane-alert-db](https://github.com/sdr-enthusiasts/plane-alert-db)
+(ODbL 1.0) and the FAA aircraft registry (`scripts/build_aircraft.py`). The app matches live ADS-B traffic near the
+truck against it.
