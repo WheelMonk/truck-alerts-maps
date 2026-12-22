@@ -71,7 +71,9 @@ sites that share the Iteris 511 platform (Utah, Nevada, Arizona, Alaska, Connect
 Wisconsin, Louisiana, Georgia), one free developer key per state, kept in the same secret as `"511-<state>": "KEY"`
 (`scripts/roadwork_511.py`). California's lane and road closures come from the Caltrans Lane Closure System files
 (12 districts, no key; `scripts/roadwork_caltrans.py`). Maryland, Maine and Louisiana closures (and Louisiana's
-crashes) come from those states' public map services (no key; `scripts/roadwork_arcgis.py`). Try it: `python3 scripts/build_roadwork.py --out /tmp/rw --geojson scripts/testdata/wzdx-sample.geojson --events511 utah=scripts/testdata/511-sample-v2.json`.
+crashes) come from those states' public map services (no key; `scripts/roadwork_arcgis.py`). Nebraska's crashes,
+closures and road work come from its CARS hub (FEU-g XML; login in secret `CARS_NE_LOGIN` as `username:password`;
+`scripts/roadwork_cars.py`). Try it: `python3 scripts/build_roadwork.py --out /tmp/rw --geojson scripts/testdata/wzdx-sample.geojson --events511 utah=scripts/testdata/511-sample-v2.json`.
 
 `valhalla_tiles.tar` is the offline routing graph. When every state is built, the workflow builds one
 graph for the whole country and cuts it into a piece per state (`scripts/cut_routing.py`), so the

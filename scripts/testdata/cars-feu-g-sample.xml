@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<FEUMessages>
+<feu:full-event-update xmlns:feu="http://www.northamericanhub.org">
+ <message-header><sender><organization-id>NECARS</organization-id></sender></message-header>
+ <event-reference><event-id>NECARS-101</event-id><update>3</update></event-reference>
+ <event-indicators><event-indicator><status>active</status><priority>3</priority></event-indicator></event-indicators>
+ <headline><headline><incident>crash</incident></headline></headline>
+ <details><detail>
+  <descriptions>
+   <description><phrase><incident>crash</incident></phrase></description>
+   <description><quantity><lanes><lane><lanes-total-original>2</lanes-total-original><lanes-total-affected>1</lanes-total-affected><lanes-impact-type>closed</lanes-impact-type></lane></lanes></quantity></description>
+   <description><additional-text><description>Semi on its side, right lane blocked</description></additional-text></description>
+  </descriptions>
+  <locations><location><location-on-link>
+   <route-designator>I-80</route-designator>
+   <primary-location><geo-location><latitude>40850000</latitude><longitude>-96700000</longitude></geo-location></primary-location>
+   <secondary-location><geo-location><latitude>40851000</latitude><longitude>-96690000</longitude></geo-location></secondary-location>
+   <link-direction>negative direction</link-direction><link-alignment>E</link-alignment>
+  </location-on-link></location></locations>
+  <times><start-time><date>20261222</date><time>163000</time><utc-offset>-0600</utc-offset></start-time></times>
+ </detail></details>
+</feu:full-event-update>
+<feu:full-event-update xmlns:feu="http://www.northamericanhub.org">
+ <event-reference><event-id>NECARS-102</event-id></event-reference>
+ <event-indicators><event-indicator><status>active</status></event-indicator></event-indicators>
+ <headline><headline><closure>road closed</closure></headline></headline>
+ <details><detail>
+  <locations><location><location-on-link><route-designator>NE-2</route-designator><link-direction>both directions</link-direction>
+   <primary-location><geo-location><latitude>41500000</latitude><longitude>-100000000</longitude></geo-location></primary-location>
+  </location-on-link></location></locations>
+  <times><start-time><date>20261220</date><time>080000</time><utc-offset>-0600</utc-offset></start-time>
+   <valid-period><end-time><date>20261230</date><time>170000</time><utc-offset>-0600</utc-offset></end-time></valid-period></times>
+ </detail></details>
+</feu:full-event-update>
+<feu:full-event-update xmlns:feu="http://www.northamericanhub.org">
+ <event-reference><event-id>NECARS-103</event-id></event-reference>
+ <event-indicators><event-indicator><status>ended</status></event-indicator></event-indicators>
+ <headline><headline><roadwork>road construction</roadwork></headline></headline>
+ <details><detail><locations><location><location-on-link><route-designator>US-6</route-designator>
+  <primary-location><geo-location><latitude>40800000</latitude><longitude>-97000000</longitude></geo-location></primary-location>
+ </location-on-link></location></locations></detail></details>
+</feu:full-event-update>
+<feu:full-event-update xmlns:feu="http://www.northamericanhub.org">
+ <event-reference><event-id>NECARS-104</event-id></event-reference>
+ <headline><headline><winter-driving-index>icy</winter-driving-index></headline></headline>
+</feu:full-event-update>
+</FEUMessages>
