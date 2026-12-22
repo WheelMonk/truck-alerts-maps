@@ -192,6 +192,34 @@ def smarterroads_url(url, registry_url):
     return urllib.parse.urlunsplit((b.scheme, b.netloc, b.path, urllib.parse.urlencode(params), ""))
 
 
+def parse_overrides(text, max_fixes=30):
+    """The secret's JSON, forgiving the usual hand-editing slips: a missing comma between entries, a
+    comma before the closing brace, curly quotes from a word processor. Returns (dict, fixes)."""
+    fixes = 0
+    for a, b in (("\u201c", '"'), ("\u201d", '"'), ("\u2018", "'"), ("\u2019", "'")):
+        if a in text:
+            text, fixes = text.replace(a, b), fixes + 1
+    while True:
+        try:
+            doc = json.loads(text)
+            if not isinstance(doc, dict):
+                raise ValueError("not a {...} object")
+            return doc, fixes
+        except json.JSONDecodeError as e:
+            if fixes >= max_fixes:
+                raise
+            if e.msg.startswith("Expecting ',' delimiter"):
+                text = text[:e.pos] + "," + text[e.pos:]  # the parser stopped right where the comma belongs
+            elif e.msg.startswith("Illegal trailing comma") and text[e.pos:e.pos + 1] == ",":
+                text = text[:e.pos] + text[e.pos + 1:]  # Python 3.13+ points at the comma itself
+            elif e.msg.startswith("Expecting property name") and text[:e.pos].rstrip().endswith(","):
+                cut = len(text[:e.pos].rstrip()) - 1  # trailing comma before }
+                text = text[:cut] + text[cut + 1:]
+            else:
+                raise
+            fixes += 1
+
+
 def apply_overrides(feeds, overrides):
     """WZDX_FEED_URLS secret: {"feedname": "url"} replaces that feed's url or adds a feed.
     A feed whose key goes in a header instead: {"feedname": {"url": "...", "headers": {"Name": "key"}}}."""
@@ -522,9 +550,9 @@ def main():
         overrides = os.environ.get("WZDX_FEED_URLS", "").strip()
         if overrides:
             try:
-                parsed = json.loads(overrides)
-                if not isinstance(parsed, dict):
-                    raise ValueError("not a {...} object")
+                parsed, fixes = parse_overrides(overrides)
+                if fixes:
+                    log(f"WZDX_FEED_URLS: fixed {fixes} small JSON mistake(s) (missing or extra comma, curly quotes). Worth correcting in the secret.")
             except ValueError as e:
                 # Never print the secret itself: it holds keys. Say where it breaks so it can be fixed.
                 log(f"WZDX_FEED_URLS isn't valid JSON ({str(e).split(':')[0]}; at character {getattr(e, 'pos', '?')}). Using the registry links only.")
