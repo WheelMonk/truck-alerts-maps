@@ -1,0 +1,132 @@
+name: Public land trails
+
+# Adds public_land_trails.json.gz (roads and trails on federal public land, with the vehicles and seasons
+# the agency allows) to each published state map pack, without rebuilding the maps.
+# Source: the layers agencies publish under the MAPLand Act, today the U.S. Fish and Wildlife Service's
+# wildlife refuge roads and trails (public data, no key). Each line is matched to OpenStreetMap, which the
+# base map already draws, so no road or trail is on the map twice; see scripts/build_trails.py.
+# Unclear matches aren't drawn. They're listed per state in the trail-review release
+# (<state>-trail-review.geojson; drop one on https://geojson.io to look at it).
+# Runs monthly, two days after the maps are rebuilt, so the matching uses about the same OpenStreetMap data.
+# Run it from the Actions tab: Public land trails -> Run workflow, with "all" or a list like "virginia,maryland".
+# On a branch it tries two states and publishes nothing.
+
+on:
+  workflow_dispatch:
+    inputs:
+      states:
+        description: "States to refresh: all, or slugs separated by commas"
+        default: all
+  schedule:
+    - cron: "0 9 5 * *" # the 5th of each month
+  push:
+    branches-ignore: [main]
+    paths: [".github/workflows/public-land-trails.yml", "scripts/build_trails.py", "scripts/test_build_trails.py"]
+
+permissions:
+  contents: read
+
+# One shared queue for every workflow that rewrites the <slug>.json pack manifests,
+# so two of them never patch the same manifest at once. GitHub keeps one run going
+# and one waiting per group: a third run cancels the waiting one (re-run it by hand).
+# Branch tries publish nothing, so they stay out of the queue.
+concurrency:
+  group: ${{ github.event_name == 'push' && format('trails-{0}', github.ref) || 'pack-manifests' }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: python3 scripts/test_build_trails.py
+      - name: Agency roads and trails
+        run: python3 scripts/build_trails.py fetch --out agency
+      - id: pick
+        env:
+          WANT: ${{ github.event_name == 'push' && 'virginia,nebraska' || inputs.states || 'all' }}
+        run: |
+          # Only states that have any agency lines.
+          HAVE=$(ls agency | sed 's/\.geojson$//' | jq -R . | jq -sc .)
+          M=$(jq -c --arg w "$WANT" --argjson h "$HAVE" '($w | gsub(" "; "") | split(",")) as $s
+            | [.states[] | select(.slug as $x | ($w == "all" or ($s | index($x))) and ($h | index($x))) | {slug, geofabrik}]' states.json)
+          test "$(echo "$M" | jq length)" -gt 0 || { echo "No agency roads or trails in '$WANT'"; exit 1; }
+          echo "matrix={\"state\":$M}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: agency-trails
+          path: agency
+          retention-days: 2
+
+  match:
+    permissions:
+      contents: write
+    needs: fetch
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix: ${{ fromJson(needs.fetch.outputs.matrix) }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REGION: ${{ matrix.state.slug }}
+      GEOFABRIK: ${{ matrix.state.geofabrik }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: agency-trails
+          path: agency
+
+      - name: Match them to the state's OpenStreetMap roads
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool >/dev/null
+          mkdir -p work
+          # Geofabrik sometimes refuses or drops connections when many jobs download at once: keep trying.
+          for try in 1 2 3; do
+            curl -sfL --retry 8 --retry-delay 60 --retry-all-errors "https://download.geofabrik.de/$GEOFABRIK-latest.osm.pbf" -o work/region.osm.pbf && break
+            echo "Download failed (try $try); waiting"; sleep 120
+          done
+          test -s work/region.osm.pbf
+          osmium tags-filter work/region.osm.pbf w/highway -o work/hw.osm.pbf --overwrite
+          rm work/region.osm.pbf
+          osmium export work/hw.osm.pbf -f geojsonseq -a type,id --geometry-types=linestring -o work/hw.geojsonseq --overwrite
+          python3 scripts/build_trails.py match --agency "agency/$REGION.geojson" --osm work/hw.geojsonseq \
+            --out work/trails.json.gz --review "work/$REGION-trail-review.geojson" 2> >(tee work/log.txt >&2)
+          { echo "### $REGION"; echo '```'; cat work/log.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Look at the result (branch tries only)
+        if: github.event_name == 'push'
+        run: |
+          gzip -dc work/trails.json.gz | jq -r '.trails[] | [.kind, .name, .unit, (.season // "-"), ((.open // []) | tostring),
+            ([.lines[] | if .m == 1 then "osm" else "new" end] | join(",")), (.lines | map(.pts | length) | add)] | @tsv' | head -300
+          jq -r '.features[].properties | [.kind, .name, .unit] | @tsv' "work/$REGION-trail-review.geojson" | sort | uniq -c | head -100
+
+      - name: Add them to the published map pack
+        if: github.event_name != 'push'
+        run: |
+          f=work/trails.json.gz; TAG="pack-$REGION"; ASSET="$REGION-public-land-trails.json.gz"
+          gh release view trail-review >/dev/null 2>&1 || gh release create trail-review --title "Trail matching review list" \
+            --notes "Agency roads and trails that couldn't be matched to OpenStreetMap for sure (parallel tracks, or a similar line a little farther off). They're left off the map until someone checks them. One GeoJSON file per state, made by the Public land trails workflow." || true
+          gh release upload trail-review "work/$REGION-trail-review.geojson" --clobber
+          mkdir -p /tmp/m
+          if ! gh release download "$TAG" -p "$REGION.json" -D /tmp/m 2>/dev/null; then
+            echo "$REGION: no map pack published yet, skipped"; exit 0
+          fi
+          SIZE=$(stat -c %s "$f"); SHA=$(sha256sum "$f" | cut -d' ' -f1)
+          if jq -e --arg h "$SHA" '.files[] | select(.path == "public_land_trails.json.gz" and .sha256 == $h)' "/tmp/m/$REGION.json" >/dev/null; then
+            echo "$REGION: unchanged"; exit 0
+          fi
+          cp "$f" "/tmp/$ASSET"
+          gh release upload "$TAG" "/tmp/$ASSET" --clobber
+          # Then the manifest, so a phone never sees a checksum for a file that isn't there yet.
+          jq --arg p public_land_trails.json.gz --argjson s "$SIZE" --arg h "$SHA" --arg a "$ASSET" \
+            '.files = ([.files[] | select(.path != $p)] + [{path: $p, size: $s, sha256: $h, parts: [$a], unzip: false}])
+             | .bytes = (.files | map(.size) | add) | .trails_built = (now | todate)' \
+            "/tmp/m/$REGION.json" > "/tmp/$REGION.json"
+          gh release upload "$TAG" "/tmp/$REGION.json" --clobber
+          echo "$REGION: $(gzip -dc "$f" | jq '.trails | length') roads and trails published"
