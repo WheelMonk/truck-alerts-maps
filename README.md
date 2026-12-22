@@ -60,6 +60,16 @@ and its estimate of how the hills change the truck's mpg. Built by `scripts/buil
 workflow (Actions → Elevation → Run workflow). The ground doesn't change, so it runs only when started by hand;
 map builds keep the file. Try it: `python3 scripts/build_elevation.py --bbox=-81,37,-79,38 --out /tmp/e.zip`.
 
+`public_land_trails.json.gz` lists roads and trails on federal public land with what the managing agency allows there
+(trucks, ATVs, or on foot, bike and horse), the season, surface and refuge name. It comes from the layers agencies publish
+under the [MAPLand Act](https://www.congress.gov/bill/117th-congress/house-bill/3113); today that's the U.S. Fish and
+Wildlife Service's wildlife refuge [roads](https://fws.maps.arcgis.com/home/item.html?id=9277800091c34fb78c706c8733cdd508) and
+[trails](https://fws.maps.arcgis.com/home/item.html?id=aa4805f87c0c40e2a0d9d9e2550d577d) (the other agencies are due by April
+2027). `scripts/build_trails.py` compares every line with OpenStreetMap so nothing is on the map twice: a road
+OpenStreetMap already has keeps OpenStreetMap's line and gets the agency's details, a missing one is added once, and unclear
+ones (parallel tracks) are left off and listed in the `trail-review` release. Built by the **Public land trails** workflow
+(monthly, and Actions → Public land trails → Run workflow); no key needed. Try the matching: `python3 scripts/test_build_trails.py`.
+
 **Work zones (live):** the **Work zones** workflow runs every hour. It reads every feed in USDOT's
 [WZDx Feed Registry](https://data.transportation.gov/d/69qe-yiui): the work zone feeds that state DOTs, toll roads
 and some cities publish in one shared format. From those it writes `roadwork-<state>.json.gz` (work zones, detours, lane and road
@@ -95,6 +105,7 @@ Virginia Department of Transportation crash data.
 Cell coverage: FCC National Broadband Map (public domain, US government work); carriers' own filings, not drive tests.
 Elevation: Terrain Tiles on AWS Open Data (Mapzen), from SRTM and USGS 3DEP (public domain, US government work).
 Radio frequencies: FCC Universal Licensing System (public domain, US government work); licensees' own filings.
+Public land roads and trails: U.S. Fish and Wildlife Service MAPLand Act layers (US government work; not a legal document, posted signs come first).
 5G sites: OpenCelliD (opencellid.org), licensed under CC BY-SA 4.0.
 Work zones: the state, toll road and city feeds listed in the USDOT WZDx Feed Registry (public agency data).
 Closures and crashes: state DOT 511 sites (UDOT Traffic, NVRoads, AZ511, Alaska 511, CTroads, 511NY and others), developer API.
