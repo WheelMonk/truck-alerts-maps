@@ -19,6 +19,7 @@ name: Work zones
 #                    State 511 sites (closures, crashes, road work): "511-<state>": "YOUR_KEY", e.g.
 #                    "511-utah", "511-nevada", "511-arizona", "511-alaska", "511-connecticut",
 #                    "511-new-york" (list in scripts/roadwork_511.py). One free key per state.
+#   CARS_NE_LOGIN    Nebraska CARS hub sign-in, "username:password" (scripts/roadwork_cars.py).
 #
 # Pushing a claude/** branch that changes the script or this file runs a test build (no publishing).
 # Note: GitHub pauses scheduled workflows in a public repo after 60 days with no commits.
@@ -34,6 +35,7 @@ on:
       - scripts/roadwork_511.py
       - scripts/roadwork_caltrans.py
       - scripts/roadwork_arcgis.py
+      - scripts/roadwork_cars.py
       - .github/workflows/roadwork.yml
 
 permissions:
@@ -70,6 +72,7 @@ jobs:
       - name: Build
         env:
           WZDX_FEED_URLS: ${{ secrets.WZDX_FEED_URLS }}
+          CARS_NE_LOGIN: ${{ secrets.CARS_NE_LOGIN }}
           ROADWORK_511_DEBUG: ${{ github.event_name == 'push' && '1' || '' }}
         run: python3 scripts/build_roadwork.py --out out --work work
 
@@ -78,7 +81,7 @@ jobs:
         run: |
           jq -r '.feeds[] | "\(.feed)\t\(.state)\t\(if .ok then "ok" else "FAILED" end)\t\(.events)\t\(.error // "")"' out/roadwork-index.json | column -t -s $'\t'
           jq -r '.states | to_entries | map(select(.value.events > 0)) | sort_by(-.value.events)[] | "\(.key)\t\(.value.events)\t\(.value.bytes)"' out/roadwork-index.json
-          for s in california louisiana maryland maine utah texas; do
+          for s in nebraska california louisiana maryland maine texas; do
             zcat "out/roadwork-$s.json.gz" | python3 -c '
           import json, sys, collections
           d = json.load(sys.stdin)["events"]
