@@ -85,7 +85,7 @@ jobs:
       # off: each state keeps its routing as it is (or gets its own, for a state that has none yet).
       routing: ${{ steps.pick.outputs.routing }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: pick
         env:
           WANT: ${{ inputs.states || (github.event_name == 'schedule' && 'all') || 'virginia' }}
@@ -113,7 +113,7 @@ jobs:
     timeout-minutes: 90
     continue-on-error: true
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build crash hotspots
         env:
           WANT: ${{ join(fromJson(needs.plan.outputs.matrix).state.*.slug, ',') }}
@@ -147,7 +147,7 @@ jobs:
       # 1900 MiB: safely under GitHub's 2 GiB limit per release file.
       PART_BYTES: "1992294400"
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Free disk space
         run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL && df -h /
@@ -435,7 +435,7 @@ jobs:
       PART_BYTES: "1992294400"
       W: /mnt/routing
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Free disk space
         run: |
