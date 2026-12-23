@@ -6,6 +6,7 @@ import datetime as dt
 import gzip
 import json
 import os
+import random
 import sqlite3
 import sys
 import tempfile
@@ -40,6 +41,12 @@ eq(text("Mo-Fr 10:00-14:00, We 16:00-18:00"), "600-840|600-840|600-840,960-1080|
 eq(text("Fr-Sa 17:00-02:00"), "x|x|x|x|1020-1560|1020-1560|x", "past midnight")
 eq(text("Fr 17:00-24:00; Sa 00:00-02:00"), text("Fr 17:00-02:00"), "split at midnight")
 eq(text("Fr 17:00-26:00"), text("Fr 17:00-02:00"))
+eq(text("Mo-Fr 09:00-17:00;\n Sa\t10:00-14:00\n"), "|".join(["540-1020"] * 5) + "|600-840|x", "line breaks")
+# Volunteers type anything: garbage must never stop the build.
+rnd = random.Random(1)
+bits = b.DAYS + ["PH", "SH", " ", "  ", ",", ";", "-", ":", "+", "\n", "\u2028", "08:00", "24:00", "26:00", "99:99", "off", "closed", "24/7", '"x"', "Dec 25", "week 1", "||", "(", "é"]
+for _ in range(40000):
+    b.parse("".join(rnd.choice(bits) for _ in range(rnd.randint(1, 12))), rnd.choice([[], None]))
 for bad in ("sunrise-sunset", "Apr-Oct: Mo-Su 08:00-17:00", '"by appointment"', "Mo-Fr", "Mo[1] 09:00-10:00", "Mo-Fr 08:00+", "", None, "Mo 25:00-26:00"):
     eq(text(bad), None, f"{bad!r} isn't a plain weekly rule")
 

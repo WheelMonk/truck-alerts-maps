@@ -65,7 +65,7 @@ def parse(text, unstated):
     """opening_hours text as 7 days (Monday first), each a list of [open, close] minutes from that day's midnight
     (close goes past 1440 for hours after midnight). A day no rule names gets [unstated]: [] for OpenStreetMap, where
     that means closed, None for chain pages, where it may also mean unreadable. None when it isn't a plain weekly rule."""
-    text = (text or "").strip()
+    text = " ".join((text or "").split())  # some entries hold line breaks
     if not text:
         return None
     if text == "24/7":
@@ -87,6 +87,8 @@ def parse(text, unstated):
         if _DATE_OFF.match(rule):
             continue
         m = _RULE.match(rule)
+        if not m:
+            return None
         sel, hours = m.group(1), m.group(2).strip()
         days = set(range(7))
         if sel:
