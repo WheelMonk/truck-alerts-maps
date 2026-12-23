@@ -46,9 +46,9 @@ assert "l" not in P(rec(own=("LOC", "CITY"), mang=("LOC", "CITY"), d="LP", lm="U
 # Names are put the way they're said; codes and parcel numbers aren't names.
 for raw, want in [("Peoria, City of", "City of Peoria"), ("FLAGSTAFF CITY OF", "City of Flagstaff"), ("Los Angeles, County of", "Los Angeles County"),
                   ("San Francisco, City and County of", "City and County of San Francisco"), ("PIMA COUNTY", "Pima County"),
-                  ("Marin County Parks Department, County of", "Marin County Parks Department"), ("City of Mesa", "City of Mesa"), ("G2101", None)]:
+                  ("Marin County Parks Department, County of", "Marin County Parks Department"), ("City of Mesa", "City of Mesa"), ("COT PARKS AND RECREATION", "City of Tucson Parks and Recreation"), ("G2101", None)]:
     assert P(rec(own=("LOC", "CITY"), mang=("LOC", "CITY"), d="LP", lm=raw)).get("l") == want, raw
-for raw, want in [("217-09-017B", None), ("Loth429", None), ("7 Mile Ballpark", "7 Mile Ballpark"), ("Section 36", "Section 36"),
+for raw, want in [("217-09-017B", None), ("217-09-012a,b&c, 217-09-015", None), ("Loth429", None), ("Bigger'S Park", "Bigger's Park"), ("7 Mile Ballpark", "7 Mile Ballpark"), ("Section 36", "Section 36"),
                   ("SOLDIER'S CREEK PARK", "Soldier's Creek Park"), ("Mt. Rogers", "Mt. Rogers")]:
     assert P(rec(name=raw)).get("n") == want, raw
 

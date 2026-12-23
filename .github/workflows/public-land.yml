@@ -17,7 +17,7 @@ on:
         default: all
   push:
     branches-ignore: [main]
-    paths: [".github/workflows/public-land.yml", "land/**"]
+    paths: [".github/workflows/public-land.yml", "scripts/build_land.py", "scripts/test_build_land.py"]
 
 permissions:
   contents: read
@@ -39,7 +39,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - id: pick
         env:
-          WANT: ${{ github.event_name == 'push' && 'virginia,alaska,arizona' || inputs.states }}
+          WANT: ${{ github.event_name == 'push' && 'virginia,arizona' || inputs.states }}
         run: |
           S=$(jq -c --arg w "$WANT" '($w | gsub(" "; "") | split(",")) as $s
             | [.states[].slug | select(. as $x | $w == "all" or ($s | index($x)))]' states.json)
@@ -66,14 +66,14 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq tippecanoe python3-shapely >/dev/null
-          /usr/bin/python3 land/test_build_land.py
+          /usr/bin/python3 scripts/test_build_land.py
       - name: Build
         run: |
           set -o pipefail
           {
-            /usr/bin/python3 land/build_land.py fetch --state "$REGION" --work work
-            /usr/bin/python3 land/build_land.py clean --state "$REGION" --work work --out work/land.geojsonseq
-            /usr/bin/python3 land/build_land.py tiles --in work/land.geojsonseq --out work/public_land.pmtiles
+            /usr/bin/python3 scripts/build_land.py fetch --state "$REGION" --work work
+            /usr/bin/python3 scripts/build_land.py clean --state "$REGION" --work work --out work/land.geojsonseq
+            /usr/bin/python3 scripts/build_land.py tiles --in work/land.geojsonseq --out work/public_land.pmtiles
           } 2>&1 | tee work.log
           { echo "### $REGION"; echo '```'; grep -v '^Warning' work.log | tail -20; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 

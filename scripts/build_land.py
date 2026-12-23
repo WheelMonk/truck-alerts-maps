@@ -143,11 +143,12 @@ def props(p):
 
 
 def title(s):
-    """PAD-US has some names in capitals."""
-    if not s.isupper() or len(s) < 6:
-        return s
-    words = [w.lower() if i and w in ("OF", "AND", "THE", "AT", "IN", "ON", "FOR") else w.capitalize() for i, w in enumerate(s.split(" "))]
-    return " ".join(words)
+    """PAD-US has some names in capitals, and some with a capital S after an apostrophe."""
+    s = re.sub(r"^COT\b", "CITY OF TUCSON", s)
+    if s.isupper() and len(s) > 5:
+        small = ("OF", "AND", "THE", "AT", "IN", "ON", "FOR")
+        s = " ".join(w.lower() if i and w in small else w.capitalize() for i, w in enumerate(s.split(" ")))
+    return re.sub(r"(?<=[a-z]['’])S\b", "s", s)
 
 
 def forward(s):
@@ -163,7 +164,10 @@ def forward(s):
 
 def tidy(name):
     """The name to say, or "" when it's only a parcel number ("217-09-017B", "Loth429")."""
-    return "" if re.fullmatch(r"(?i)[a-z]{0,4}[\W\d][\W\da-z]?[\W\d]*[a-z]{0,2}", name) else title(name)[:90]
+    digits = len(re.findall(r"\d", name))
+    if digits > 3 and not re.search(r"(?i)[a-z]{3}", name) or re.fullmatch(r"(?i)[a-z]+\d+", name):
+        return ""
+    return title(name)[:90]
 
 
 # ---------------------------------------------------------------- steps
