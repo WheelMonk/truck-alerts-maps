@@ -78,6 +78,14 @@ land, and easements carry no names because many are the landowner's. Built by `s
 workflow (Actions → Public land → Run workflow), started by hand when USGS puts out a new version, about once a year; map
 builds keep the file. The build stops if any sampled shape is missing from the tiles. Test: `python3 scripts/test_build_land.py`.
 
+`business_hours.sqlite` holds the opening hours of named places (gas stations, restaurants, stores, banks and so on) with
+each place's time zone. Hours come from OpenStreetMap's `opening_hours` tags and from [All The Places](https://www.alltheplaces.xyz),
+which reads the chains' own store pages about weekly. The newest hours win. When nothing says which are newer, a place counts
+as open only when both sources say so. All The Places runs from a week with a public holiday are skipped, because chain pages
+then show holiday hours. Places with no known hours are listed without any, so the app can say so instead of guessing. Built by
+`scripts/build_hours.py` in the **Business hours** workflow (weekly, and Actions → Business hours → Run workflow); no key needed.
+Test: `python3 scripts/test_build_hours.py`.
+
 **Work zones (live):** the **Work zones** workflow runs every hour. It reads every feed in USDOT's
 [WZDx Feed Registry](https://data.transportation.gov/d/69qe-yiui): the work zone feeds that state DOTs, toll roads
 and some cities publish in one shared format. From those it writes `roadwork-<state>.json.gz` (work zones, detours, lane and road
@@ -113,6 +121,7 @@ Virginia Department of Transportation crash data.
 Cell coverage: FCC National Broadband Map (public domain, US government work); carriers' own filings, not drive tests.
 Elevation: Terrain Tiles on AWS Open Data (Mapzen), from SRTM and USGS 3DEP (public domain, US government work).
 Radio frequencies: FCC Universal Licensing System (public domain, US government work); licensees' own filings.
+Business hours: © OpenStreetMap contributors (ODbL) and All The Places (CC0).
 Public land: USGS Gap Analysis Project, PAD-US 4.1 (public domain); approximate boundaries, not a legal document.
 Public land roads and trails: U.S. Fish and Wildlife Service MAPLand Act layers (US government work; not a legal document, posted signs come first).
 5G sites: OpenCelliD (opencellid.org), licensed under CC BY-SA 4.0.
