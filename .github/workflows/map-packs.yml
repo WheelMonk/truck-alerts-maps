@@ -231,7 +231,7 @@ jobs:
           osmium export work/alpr.osm.pbf -f geojsonseq -a type,id -o work/alpr.geojsonseq --overwrite
           python3 scripts/build_cameras.py --geojsonseq work/alpr.geojsonseq --out pack/alpr_cameras.json
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:
           name: hotspots
@@ -446,7 +446,7 @@ jobs:
       - name: Tools
         run: sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool >/dev/null
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: routing-*
           merge-multiple: true
