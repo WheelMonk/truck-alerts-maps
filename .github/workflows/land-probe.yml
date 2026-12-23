@@ -1,0 +1,26 @@
+name: Land download probe
+on:
+  push:
+    branches-ignore: [main]
+    paths: [".github/workflows/land-probe.yml"]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - run: |
+          set +e
+          U=https://services.arcgis.com/v01gqwM5QqNysAAi/ArcGIS/rest/services/Protection_Mechanism_Category_PADUS/FeatureServer/0
+          C='[{"statisticType":"count","onStatisticField":"OBJECTID","outStatisticFieldName":"n"}]'
+          curl -sS "$U?f=json" | jq -c '{name,maxRecordCount,tileMaxRecordCount,standardMaxRecordCount,geometryProperties,advancedQueryCapabilities:(.advancedQueryCapabilities|{supportsPagination,supportsStatistics}),extent,fields:[.fields[].name]}'
+          for s in VA AZ; do
+            echo "== $s"
+            curl -sS -G "$U/query" --data-urlencode "where=State_Nm='$s'" --data-urlencode "groupByFieldsForStatistics=FeatClass,Category" --data-urlencode "outStatistics=$C" -d f=json | jq -c '.features[]?.attributes, .error?'
+            curl -sS -G "$U/query" --data-urlencode "where=State_Nm='$s' AND FeatClass NOT IN ('Fee','Easement')" --data-urlencode "groupByFieldsForStatistics=FeatClass,Des_Tp" --data-urlencode "outStatistics=$C" -d f=json | jq -c '.features[]?.attributes, .error?'
+          done
+          curl -sS -G "$U/query" --data-urlencode "where=1=1" --data-urlencode "groupByFieldsForStatistics=State_Nm" --data-urlencode "outStatistics=$C" -d f=json | jq -c '[.features[].attributes|[.State_Nm,.n]]'
+          curl -sS -G "$U/query" --data-urlencode "where=State_Nm='VA' AND Des_Tp='MIL'" -d outFields=Unit_Nm,Mang_Name,Pub_Access,FeatClass,GIS_Acres -d returnGeometry=false -d f=json | jq -c '.features[:8][].attributes'
+          curl -sS -G "$U/query" --data-urlencode "where=State_Nm='AZ'" -d outFields=Unit_Nm,GIS_Acres -d orderByFields=OBJECTID -d resultRecordCount=100 -d outSR=4326 -d geometryPrecision=6 -d f=geojson -w '%{http_code} %{size_download} %{time_total}\n' -o a.json; head -c 300 a.json; jq -c '[.features|length, (map([.geometry|..|numbers]|length/2)|add)], .properties?' a.json
+          curl -sSfL -o v.zip --max-time 60 -w '%{http_code}\n' "https://www.sciencebase.gov/catalog/file/get/6759abcfd34edfeb8710a004?name=PADUS4_1_State_DE_GDB_KMZ.zip"
