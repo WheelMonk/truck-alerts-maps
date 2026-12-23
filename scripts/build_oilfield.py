@@ -14,6 +14,11 @@ Reads OGIM, the Environmental Defense Fund's Oil and Gas Infrastructure Mapping 
            The 10 million is our own cutoff, to leave out flares that hardly burn.
   plants   gas processing plants within 1.25 miles; our own choice, the same distance as wells.
 
+OGIM has no wells for Virginia, Illinois and Indiana. Those come from the federal HIFLD list of oil and gas wells
+(a US government work; the copy at https://doi.org/10.5281/zenodo.19950369 is CC BY 4.0), as the states had them in
+2014 to 2016. Nobody publishes what each of those wells makes, so the state's total from the Energy Information
+Administration is spread evenly over its wells.
+
 Compressor stations are left out: most are along pipelines far from any oilfield. This is an estimate from
 where the sites are. It says nothing about the air on a given day.
 
@@ -24,7 +29,7 @@ Output: oilfield-air-<state>.txt.gz (gzipped text) for every state, plus oilfiel
 A row counts squares north from the south pole, columns count east from -180. Each run starts
 <gap> squares after the end of the one before. kinds adds up 1 (wells), 2 (flares), 4 (gas plants).
 
-Needs numpy.
+Needs numpy and pyogrio.
 """
 import argparse
 import gzip
@@ -34,6 +39,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+import zipfile
 
 import numpy as np
 
@@ -52,6 +58,16 @@ WELL_MI, WELL_BOE_DAY = 1.25, 100
 ASSUMED_BOE_DAY = 10
 FLARE_MI, FLARE_MMCF_YEAR = 3, 10
 PLANT_MI = 1.25
+
+HIFLD_URL = "https://zenodo.org/records/19950369/files/Oil_and_Natural_Gas_Wells.gdb.zip?download=1"
+HIFLD_MD5 = "46cc7c3de054fa83b14062a9fc85c0d6"
+# State totals of 2024 in barrels and million cubic feet, from the EIA's "Field Production of Crude Oil" and "Natural
+# Gas Gross Withdrawals" (https://www.eia.gov/dnav/). Virginia's oil is under 1,000 barrels a year.
+EIA_YEAR = 2024
+EIA_TOTALS = {"VA": (0, 80_887), "IL": (6_972_000, 3_191), "IN": (1_628_000, 3_251)}
+STATE_NAMES = {"VA": "VIRGINIA", "IL": "ILLINOIS", "IN": "INDIANA"}  # as OGIM writes them
+OIL_KINDS = {"OIL", "GAS AND OIL", "GAS OR OIL"}
+GAS_KINDS = {"GAS", "DRY GAS", "COAL BED METHANE GAS"}
 
 
 def log(*a):
@@ -171,6 +187,36 @@ def read_ogim(path):
     return np.concatenate([wells, more]), flares, plants, about
 
 
+def read_hifld(path):
+    """Wells (lat, lon, state, status, kind) of the states in EIA_TOTALS, from the HIFLD geodatabase."""
+    import pyogrio  # here, so the checks run without it
+
+    states = ", ".join(f"'{st}'" for st in EIA_TOTALS)
+    meta, _, _, cols = pyogrio.raw.read(path, columns=["LATITUDE", "LONGITUDE", "STATE", "STATUS", "PRODTYPE"],
+                                        where=f"STATE IN ({states})", read_geometry=False)
+    c = dict(zip(meta["fields"], cols))
+    return [c[k] for k in ("LATITUDE", "LONGITUDE", "STATE", "STATUS", "PRODTYPE")]
+
+
+def spread(lat, lon, state, status, kind):
+    """Producing wells (lat, lon, barrels a day), each with an even share of its state's oil or gas, and how many
+    of them each state has."""
+    out, counted = [], {}
+    for st, (oil_bbl, gas_mmcf) in EIA_TOTALS.items():
+        mine = state == st
+        # Virginia's all say "non-active" and "unknown", but there are 8,342 of them and the EIA counted 8,116
+        # producing ones in 2024, nearly all gas: they're its producing gas wells with the wrong label.
+        gas = mine if st == "VA" else mine & (status == "PRODUCING WELL") & np.isin(kind, list(GAS_KINDS))
+        oil = mine & (status == "PRODUCING WELL") & np.isin(kind, list(OIL_KINDS))
+        if st == "VA":
+            oil = np.zeros_like(mine)
+        for which, boe_day in ((oil, oil_bbl / 365), (gas, gas_mmcf * 1000 / 6 / 365)):
+            if which.any():
+                out.append(np.column_stack([lat[which], lon[which], np.full(which.sum(), boe_day / which.sum())]).astype(float))
+        counted[STATE_NAMES[st]] = int(oil.sum() + gas.sum())
+    return np.concatenate(out), counted
+
+
 def newest():
     """(url, md5, date, size) of the newest OGIM GeoPackage."""
     out = subprocess.run(["curl", "-fsSL", "--retry", "5", "--retry-all-errors", "--max-time", "120",
@@ -179,6 +225,19 @@ def newest():
     f = next(f for f in rec["files"] if f["key"].endswith(".gpkg"))
     return f"https://zenodo.org/records/{rec['id']}/files/{f['key']}?download=1", f["checksum"].removeprefix("md5:"), \
         rec["metadata"]["publication_date"], f["size"]
+
+
+def download_hifld(work):
+    """Folder of the HIFLD geodatabase."""
+    path, folder = os.path.join(work, "hifld.zip"), os.path.join(work, "hifld")
+    subprocess.run(["curl", "-fsSL", "--retry", "5", "--retry-all-errors", "--max-time", "600", "-o", path, HIFLD_URL], check=True)
+    with open(path, "rb") as f:
+        if hashlib.file_digest(f, "md5").hexdigest() != HIFLD_MD5:
+            sys.exit("The HIFLD download doesn't match its checksum")
+    with zipfile.ZipFile(path) as z:
+        z.extractall(folder)
+        table = next(n for n in z.namelist() if n.endswith(".gdbtable"))
+    return os.path.join(folder, os.path.dirname(table))
 
 
 def download(url, md5, size, path, parts=6):
@@ -207,6 +266,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--work", default="work")
     ap.add_argument("--gpkg", help="an OGIM GeoPackage already on disk (needs --date)")
+    ap.add_argument("--hifld", help="folder of the unpacked HIFLD geodatabase, if already on disk")
     ap.add_argument("--date", help="publication date of --gpkg")
     a = ap.parse_args()
     if a.gpkg and not a.date:
@@ -225,6 +285,17 @@ def main():
     # A renamed column or status would quietly empty the map; the 2026 file has 680,000, 2,500 and 478.
     if len(wells) < 400_000 or len(flares) < 800 or len(plants) < 200:
         sys.exit("Far fewer sites than expected: did OGIM change its tables?")
+
+    more, counted = spread(*read_hifld(a.hifld or download_hifld(a.work)))
+    # Once OGIM has a state's wells, counting them here too would double them.
+    both = set(counted) & (set(about["production_year"]) | set(about["producing_wells_counted_as_10_barrels"]))
+    if both:
+        sys.exit(f"OGIM now has wells for {', '.join(sorted(both))}: take them out of EIA_TOTALS")
+    if min(counted.values()) < 4_000:
+        sys.exit(f"Far fewer wells than expected from HIFLD: {counted}")
+    wells = np.concatenate([wells, more])
+    about.update(wells=len(wells), state_total_spread_over_wells={"year": EIA_YEAR, **counted})
+    log(json.dumps(about["state_total_spread_over_wells"]))
     zones = {
         WELLS: covered(wells[:, 0], wells[:, 1], WELL_MI, wells[:, 2], WELL_BOE_DAY),
         FLARES: covered(flares[:, 0], flares[:, 1], FLARE_MI),

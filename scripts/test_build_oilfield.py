@@ -63,4 +63,15 @@ assert back == list(zip(s.tolist(), e.tolist(), k.tolist()))
 
 # A state with nothing gets a file with nothing in it.
 assert b.text(*b.combine({b.WELLS: none}, state), "d").splitlines() == ["oilfield-air 1 200 d", "end"]
+# States without production figures: the state's total is shared out over its producing oil and gas wells.
+rows = [("VA", "NON-ACTIVE WELL", "UNKNOWN WELL")] * 2 + [
+    ("IL", "PRODUCING WELL", "OIL"), ("IL", "PRODUCING WELL", "GAS"), ("IL", "PRODUCING WELL", "GAS STORAGE"),
+    ("IL", "NON-ACTIVE WELL", "OIL"), ("IN", "PRODUCING WELL", "OIL"), ("IN", "PRODUCING WELL", "OIL INJECTION")]
+state, status, prod = (np.array(c, object) for c in zip(*rows))
+wells, counted = b.spread(np.arange(8.0), -np.arange(8.0), state, status, prod)
+assert counted == {"VIRGINIA": 2, "ILLINOIS": 2, "INDIANA": 1}
+share = dict(zip(wells[:, 0], wells[:, 2]))
+assert sorted(share) == [0, 1, 2, 3, 6]
+assert abs(share[0] + share[1] - b.EIA_TOTALS["VA"][1] * 1000 / 6 / 365) < 1e-6
+assert abs(share[2] - b.EIA_TOTALS["IL"][0] / 365) < 1e-6
 print("ok")
