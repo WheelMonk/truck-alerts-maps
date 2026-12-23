@@ -78,6 +78,13 @@ land, and easements carry no names because many are the landowner's. Built by `s
 workflow (Actions → Public land → Run workflow), started by hand when USGS puts out a new version, about once a year; map
 builds keep the file. The build stops if any sampled shape is missing from the tiles. Test: `python3 scripts/test_build_land.py`.
 
+`flood_zones.pmtiles` holds FEMA's high-risk flood areas: land with at least a 1 in 100 chance of flooding in any year, from the
+[National Flood Hazard Layer](https://www.fema.gov/flood-maps/national-flood-hazard-layer) (vector tiles, layer `flood`, zoom 12
+only). When a flood warning covers part of a route, the app looks up which stretches lie in these areas, offline. They say where
+water goes in a big flood, not whether a road is under water now, and FEMA hasn't mapped every county. Built by
+`scripts/build_flood_zones.py` in the **Flood zones** workflow (Actions → Flood zones → Run workflow), started by hand once or
+twice a year; map builds keep the file. Test: `python3 scripts/test_build_flood_zones.py`.
+
 `business_hours.sqlite` holds the opening hours of named places (gas stations, restaurants, stores, banks and so on) with
 each place's time zone. Hours come from OpenStreetMap's `opening_hours` tags and from [All The Places](https://www.alltheplaces.xyz),
 which reads the chains' own store pages about weekly. The newest hours win. When nothing says which are newer, a place counts
@@ -123,6 +130,7 @@ Elevation: Terrain Tiles on AWS Open Data (Mapzen), from SRTM and USGS 3DEP (pub
 Radio frequencies: FCC Universal Licensing System (public domain, US government work); licensees' own filings.
 Business hours: © OpenStreetMap contributors (ODbL) and All The Places (CC0).
 Public land: USGS Gap Analysis Project, PAD-US 4.1 (public domain); approximate boundaries, not a legal document.
+Flood zones: FEMA National Flood Hazard Layer (US government work); not an official flood determination.
 Public land roads and trails: U.S. Fish and Wildlife Service MAPLand Act layers (US government work; not a legal document, posted signs come first).
 5G sites: OpenCelliD (opencellid.org), licensed under CC BY-SA 4.0.
 Work zones: the state, toll road and city feeds listed in the USDOT WZDx Feed Registry (public agency data).
