@@ -125,3 +125,10 @@ the United States Table 8; public domain) and national estimates, plus the worst
 NICB's yearly Hot Spots report (hand-kept in `legal/theft-metros.csv`), with US Census outlines. Built by the **Crime
 rates** workflow every October 1 (`scripts/build_crime.py`). Citywide yearly rates, not neighborhoods. The app shows
 them on the route card, says a heads-up 2 miles before the city line and reminds the driver to lock up when parking.
+
+**Fuel prices** (release `fuel-prices`, `fuel-prices.json`): this week's average pump price per state for regular, midgrade
+and premium gasoline and diesel, from the US Energy Information Administration's Gasoline and Diesel Fuel Update (public
+domain, no key). EIA only surveys nine states on their own (California only for diesel); the others get their region's
+average, and the file names the area each price is for. Built by the **Fuel prices** workflow Monday to Wednesday evenings
+(`scripts/build_fuel_prices.py`; checks: `python3 scripts/test_build_fuel_prices.py`). The app uses it for the trip fuel cost
+on the route card.
