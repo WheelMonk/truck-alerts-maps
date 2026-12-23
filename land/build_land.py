@@ -2,10 +2,11 @@
 """Whose land is it: public_land.pmtiles for one state, for the app's land layer and "whose land am I on?".
 
 Source: USGS PAD-US 4.1 (Protected Areas Database of the United States, public domain,
-https://doi.org/10.5066/P96WBCHS), one file geodatabase per state from ScienceBase. Its combined layer holds land
+https://doi.org/10.5066/P96WBCHS), read from the USGS Gap Analysis Project's own feature service. It holds the same
+records as the state downloads on ScienceBase, which answers 404 for hours at a time. The parts used here are land
 that agencies own ("fee"), military and tribal land, special areas inside them (wilderness, monuments) and
-conservation easements on private land. The outer "proclamation" boundaries of forests and parks aren't in that
-layer, and aren't wanted: they take in a lot of private land.
+conservation easements on private land. The outer "proclamation" boundaries of forests and parks are left out: they
+take in a lot of private land.
 
 The output is vector tiles, layer "land". The app draws them and also reads the zoom 12 tile (about 2 m precision)
 under a point to say whose land it is, so the map and the spoken answer always agree. Per shape:
@@ -20,11 +21,10 @@ under a point to say whose land it is, so the map and the spoken answer always a
 Usage: build_land.py fetch --state virginia --work work
        build_land.py clean --state virginia --work work --out land.geojsonseq
        build_land.py tiles --in land.geojsonseq --out public_land.pmtiles
-Needs GDAL (ogr2ogr), tippecanoe and Python's shapely. Test: python3 scripts/test_build_land.py
+Needs curl, tippecanoe and Python's shapely. Test: python3 scripts/test_build_land.py
 """
 import argparse
 import collections
-import glob
 import json
 import math
 import os
@@ -33,13 +33,15 @@ import re
 import subprocess
 import sys
 import time
-import zipfile
 
-ITEM = "https://www.sciencebase.gov/catalog/file/get/6759abcfd34edfeb8710a004"
-FILE = "PADUS4_1_State_{}_GDB_KMZ.zip"
-FIELDS = ["Category", "Own_Type", "Own_Name", "Loc_Own", "Mang_Type", "Mang_Name", "Loc_Mang", "Des_Tp", "Unit_Nm",
+SERVICE = ("https://services.arcgis.com/v01gqwM5QqNysAAi/ArcGIS/rest/services/Protection_Mechanism_Category_PADUS"
+           "/FeatureServer/0")
+LAYER = "PADUS4_1ProtMechCat"  # names the PAD-US version; a new one must be looked at before it's used
+WANTED = "State_Nm='{}' AND FeatClass<>'Marine' AND (Des_Tp IS NULL OR Des_Tp<>'PROC')"
+FIELDS = ["FeatClass", "Category", "Own_Type", "Own_Name", "Loc_Own", "Mang_Type", "Mang_Name", "Loc_Mang", "Des_Tp", "Unit_Nm",
           "Loc_Nm", "Pub_Access", "GIS_Acres"]
 ZOOM = 12
+BATCH = 200
 CODES = {
     "alabama": "AL", "alaska": "AK", "arizona": "AZ", "arkansas": "AR", "california": "CA", "colorado": "CO",
     "connecticut": "CT", "delaware": "DE", "district-of-columbia": "DC", "florida": "FL", "georgia": "GA",
@@ -146,51 +148,62 @@ def tidy(name):
 
 # ---------------------------------------------------------------- steps
 
+def ask(path, tries=6, **form):
+    """One answer from the service. It reports many errors with status 200, so those are checked too."""
+    cmd = ["curl", "-sSf", "--compressed", "--connect-timeout", "30", "--max-time", "600", SERVICE + path]
+    for k, v in form.items():
+        cmd += ["--data-urlencode", f"{k}={v}"]
+    for i in range(tries):
+        try:
+            d = json.loads(subprocess.run(cmd, capture_output=True, check=True).stdout)
+            if "error" in d:
+                raise RuntimeError(d["error"])
+            return d
+        except Exception as e:  # noqa: BLE001 - any failure is worth another try
+            if i == tries - 1:
+                raise
+            why = getattr(e, "stderr", b"") or str(e)[:300]
+            log(f"trying again in {5 << i} s: {why}")
+            time.sleep(5 << i)
+
+
+def records(ids):
+    """The records with these ids, in smaller batches when their shapes are too big for one answer."""
+    try:
+        d = ask("/query", tries=2 if len(ids) > 1 else 6, objectIds=",".join(map(str, ids)), outFields=",".join(["OBJECTID"] + FIELDS),
+                outSR=4326, geometryPrecision=6, f="geojson")
+        feats = d["features"]
+        if sorted(f["properties"]["OBJECTID"] for f in feats) == sorted(ids):
+            return feats
+        why = f"got {len(feats)}"
+    except Exception as e:  # noqa: BLE001 - a smaller batch may work
+        why = type(e).__name__
+    if len(ids) == 1:
+        raise RuntimeError(f"record {ids[0]}: {why}")
+    log(f"batch of {len(ids)}: {why}, splitting it")
+    half = len(ids) // 2
+    return records(ids[:half]) + records(ids[half:])
+
+
 def fetch(state, work):
     os.makedirs(work, exist_ok=True)
-    path = os.path.join(work, f"{state}.zip")
-    url = f"{ITEM}?name={FILE.format(state)}"
-    # ScienceBase answers 404 for files it has while its storage is out of reach, sometimes for many minutes.
-    waits = [30, 60, 120, 300, 600, 900, 1200]
-    for i in range(len(waits) + 1):
-        try:
-            subprocess.run(["curl", "-sSfL", "--connect-timeout", "30", "--max-time", "1500", "-o", path, url], check=True)
-            with zipfile.ZipFile(path) as z:  # a web page instead of the file fails here
-                names = [n for n in z.namelist() if ".gdb/" in n]
-                if not names:
-                    raise RuntimeError("no geodatabase in the zip")
-                root = os.path.realpath(work)
-                for n in names:
-                    if not os.path.realpath(os.path.join(work, n)).startswith(root + os.sep):
-                        raise RuntimeError(f"bad path in the zip: {n}")
-                    z.extract(n, work)
-            os.remove(path)
-            log(f"{state}: geodatabase ready")
-            return
-        except Exception as e:  # noqa: BLE001 - any failure is worth another try
-            if i == len(waits):
-                raise
-            log(f"trying again in {waits[i]} s: {e}")
-            time.sleep(waits[i])
+    layer = ask("?f=json")["name"]
+    if layer != LAYER:
+        raise RuntimeError(f"the service now holds {layer}, not {LAYER}: check its fields and update this script")
+    ids = sorted(ask("/query", where=WANTED.format(state), returnIdsOnly="true", f="json")["objectIds"] or [])
+    if not ids:
+        raise RuntimeError(f"{state}: no records")
+    t = time.time()
+    with open(os.path.join(work, f"{state}-raw.geojsonseq"), "w", encoding="utf-8") as out:
+        for i in range(0, len(ids), BATCH):
+            for f in records(ids[i:i + BATCH]):
+                out.write(json.dumps(f, ensure_ascii=False) + "\n")
+    log(f"{state}: {len(ids):,} records in {time.time() - t:.0f} s, {os.path.getsize(out.name) / 1e6:.0f} MB")
 
 
 def read_state(state, work):
-    gdb = glob.glob(os.path.join(work, f"*State{state}.gdb"))[0]
-    layers = subprocess.run(["ogrinfo", "-q", gdb], capture_output=True, text=True, check=True).stdout
-    layer = re.search(r"\b(PADUS\w*Comb\w*)", layers).group(1)
-    raw = os.path.join(work, f"{state}-raw.geojsonseq")
-    subprocess.run(["ogr2ogr", "-f", "GeoJSONSeq", raw, gdb, layer, "-t_srs", "EPSG:4326", "-select", ",".join(FIELDS),
-                    "-nlt", "MULTIPOLYGON", "-lco", "COORDINATE_PRECISION=6", "--config", "OGR_ORGANIZE_POLYGONS", "ONLY_CCW"], check=True)
-    want = int(re.search(r"Feature Count: (\d+)", subprocess.run(["ogrinfo", "-so", gdb, layer], capture_output=True, text=True, check=True).stdout).group(1))
-    feats = []
-    with open(raw, encoding="utf-8") as f:
-        for line in f:
-            line = line.strip("\x1e\n ")
-            if line:
-                feats.append(json.loads(line))
-    if not feats or len(feats) != want:
-        raise RuntimeError(f"{state}: read {len(feats)} of {want} shapes")
-    return feats
+    with open(os.path.join(work, f"{state}-raw.geojsonseq"), encoding="utf-8") as f:
+        return [json.loads(line) for line in f]
 
 
 def name_key(n):

@@ -3,9 +3,9 @@ name: Public land
 # Adds public_land.pmtiles (whose land it is: Forest Service, BLM, parks, state, tribal, military...) to each
 # published state map pack, without rebuilding the maps. The app shades it on the map and answers
 # "whose land am I on?" from it, offline.
-# Source: USGS PAD-US 4.1 (public domain, no key), one download per state; see scripts/build_land.py.
+# Source: USGS PAD-US 4.1 (public domain, no key), from its map service; see scripts/build_land.py.
 # USGS puts out a new version about once a year, so this runs only when started by hand. For a new version, change
-# ITEM, FILE and the version in the script first. A map build keeps the published file.
+# LAYER and the version in the script first. A map build keeps the published file.
 # Run it from the Actions tab: Public land -> Run workflow, with "all" or a list like "virginia,maryland".
 # On a branch it tries a few states and publishes nothing.
 
@@ -65,7 +65,7 @@ jobs:
       - name: Tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq gdal-bin tippecanoe python3-shapely >/dev/null
+          sudo apt-get install -y -qq tippecanoe python3-shapely >/dev/null
           /usr/bin/python3 land/test_build_land.py
       - name: Build
         run: |
@@ -81,6 +81,7 @@ jobs:
         if: github.event_name == 'push'
         run: |
           jq -r '.properties | [.c, .g, .m, (.o // "-"), .d, .a, (.n // "-"), (.l // "-")] | @tsv' work/land.geojsonseq > t.tsv
+          echo "--- proclamation records kept"; jq -r '.properties | select(.FeatClass == "Proclamation" and .Des_Tp != "MIL") | [.Des_Tp, .Mang_Name, .Own_Name, .Unit_Nm, .GIS_Acres] | @tsv' work/*-raw.geojsonseq | head -40
           echo "--- local names"; cut -f2,3,8 t.tsv | sort | uniq -c | sort -rn | grep -vP '\t-$' | head -40
           echo "--- owner differs"; cut -f1-6 t.tsv | awk -F'\t' '$4 != "-"' | sort | uniq -c | sort -rn | head -25
           echo "--- other or no manager"; awk -F'\t' '$2 == "other" || $3 == ""' t.tsv | shuf -n 25 --random-source=<(yes)
