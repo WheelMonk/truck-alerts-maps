@@ -32,6 +32,8 @@ name: Map packs
 #                         public-land-trails.yml, two days after the monthly run; a map build keeps the published file.
 #   public_land.pmtiles - whose land it is: Forest Service, BLM, parks, state, tribal, military (USGS PAD-US;
 #                         scripts/build_land.py). Built only by public-land.yml; a map build keeps the published file.
+#   flood_zones.pmtiles - areas with at least a 1 in 100 chance of flooding in any year (FEMA National Flood Hazard
+#                         Layer; scripts/build_flood_zones.py). Built only by flood-zones.yml; a map build keeps the published file.
 #   business_hours.sqlite - opening hours of named places (OpenStreetMap + chains' store pages; scripts/build_hours.py).
 #                         Built weekly by business-hours.yml; a map build keeps the published file.
 #   assets.zip          - fonts and map icons (Protomaps basemaps-assets) plus pack.json
@@ -308,6 +310,16 @@ jobs:
             cp "/tmp/oldland/$REGION-public-land.pmtiles" pack/public_land.pmtiles
           else
             echo "No public land published for this state yet."
+          fi
+
+      - name: Flood zones (kept from the published pack)
+        continue-on-error: true
+        run: |
+          # Made by the Flood zones workflow, not here; keep it so this build doesn't drop it.
+          if gh release download "pack-$REGION" -p "$REGION-flood-zones.pmtiles" -D /tmp/oldflood 2>/dev/null; then
+            cp "/tmp/oldflood/$REGION-flood-zones.pmtiles" pack/flood_zones.pmtiles
+          else
+            echo "No flood zones published for this state yet."
           fi
 
       - name: Business hours (kept from the published pack)
