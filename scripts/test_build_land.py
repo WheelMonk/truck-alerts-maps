@@ -28,6 +28,11 @@ q = P(rec(cat="Proclamation", own=("DESG", "DESG"), mang=("FED", "DOD"), d="MIL"
 assert (q["c"], q["g"], q["m"]) == ("own", "mil", "DOD") and "o" not in q, q
 q = P(rec(cat="Proclamation", own=("DESG", "DESG"), mang=("TRIB", "TRIB"), d="TRIBL", name="Zuni Reservation", a="UK"))
 assert (q["c"], q["g"], q["n"]) == ("own", "trib", "Zuni Reservation"), q
+# Census statistical areas aren't tribal land.
+trib = dict(cat="Proclamation", own=("DESG", "DESG"), mang=("TRIB", "TRIB"), d="TRIBL")
+assert P(rec(**trib, name="Chickaloon Alaska Native Village Statistical Area")) is None
+assert P(rec(**trib, name="Cherokee OTSA")) is None and P(rec(**trib, name="Cherokee", lm="G2140")) is None
+assert P(rec(**trib, name="Osage Reservation", lm="G2101"))["g"] == "trib"
 q = P(rec(cat="Designation", own=("STAT", "SFW"), mang=("STAT", "SFW"), d="SREC", name="Rural Retreat Lake"))
 assert (q["c"], q["g"]) == ("own", "state"), q
 # Easements never carry a name: many are the landowner's.

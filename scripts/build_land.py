@@ -119,6 +119,11 @@ def props(p):
     if d in ("PROC", "OCS", "MPA") or cat == "Marine":
         return None
     name = text(p.get("Unit_Nm")) or text(p.get("Loc_Nm"))
+    # Census "statistical areas" (Alaska Native villages, Oklahoma, some state tribes) only draw a line around where
+    # tribe members live: whole towns and private land. Census class codes G2130 to G2170, not reservations (G2101).
+    if d == "TRIBL" and re.search(r"(?i)statistical area|\b(ANVSA|OTSA|SDTSA|TDSA)\b|\bG21[3-7]\d\b",
+                                  " ".join([name] + [text(p.get(k)) for k in ("Loc_Nm", "Loc_Mang", "Loc_Own")])):
+        return None
     # Land a county hopes to protect isn't its land yet (Arizona lists 667,000 acres of it).
     if cat == "Fee" and re.search(r"(?i)^proposed\b", name):
         return None
