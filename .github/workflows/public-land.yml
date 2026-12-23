@@ -1,0 +1,106 @@
+name: Public land
+
+# Adds public_land.pmtiles (whose land it is: Forest Service, BLM, parks, state, tribal, military...) to each
+# published state map pack, without rebuilding the maps. The app shades it on the map and answers
+# "whose land am I on?" from it, offline.
+# Source: USGS PAD-US 4.1 (public domain, no key), one download per state; see scripts/build_land.py.
+# USGS puts out a new version about once a year, so this runs only when started by hand. For a new version, change
+# ITEM, FILE and the version in the script first. A map build keeps the published file.
+# Run it from the Actions tab: Public land -> Run workflow, with "all" or a list like "virginia,maryland".
+# On a branch it tries a few states and publishes nothing.
+
+on:
+  workflow_dispatch:
+    inputs:
+      states:
+        description: "States to refresh: all, or slugs separated by commas"
+        default: all
+  push:
+    branches-ignore: [main]
+    paths: [".github/workflows/public-land.yml", "scripts/build_land.py", "scripts/test_build_land.py"]
+
+permissions:
+  contents: read
+
+# One shared queue for every workflow that rewrites the <slug>.json pack manifests,
+# so two of them never patch the same manifest at once. GitHub keeps one run going
+# and one waiting per group: a third run cancels the waiting one (re-run it by hand).
+# Branch tries publish nothing, so they stay out of the queue.
+concurrency:
+  group: ${{ github.event_name == 'push' && format('land-{0}', github.ref) || 'pack-manifests' }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      states: ${{ steps.pick.outputs.states }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - id: pick
+        env:
+          WANT: ${{ github.event_name == 'push' && 'virginia,arizona,alaska,california' || inputs.states }}
+        run: |
+          S=$(jq -c --arg w "$WANT" '($w | gsub(" "; "") | split(",")) as $s
+            | [.states[].slug | select(. as $x | $w == "all" or ($s | index($x)))]' states.json)
+          test "$(echo "$S" | jq length)" -gt 0 || { echo "No states matched '$WANT'"; exit 1; }
+          echo "states=$S" >> "$GITHUB_OUTPUT"
+
+  build:
+    permissions:
+      contents: write
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        state: ${{ fromJson(needs.plan.outputs.states) }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REGION: ${{ matrix.state }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gdal-bin tippecanoe python3-shapely >/dev/null
+          /usr/bin/python3 land/test_build_land.py
+      - name: Build
+        run: |
+          set -o pipefail
+          {
+            /usr/bin/python3 land/build_land.py fetch --state "$REGION" --work work
+            /usr/bin/python3 land/build_land.py clean --state "$REGION" --work work --out work/land.geojsonseq
+            /usr/bin/python3 land/build_land.py tiles --in work/land.geojsonseq --out work/public_land.pmtiles
+          } 2>&1 | tee work.log
+          { echo "### $REGION"; echo '```'; grep -v '^Warning' work.log | tail -20; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Look at the result (branch tries only)
+        if: github.event_name == 'push'
+        run: |
+          jq -r '.properties | [.c, .g, .m, (.o // "-"), .d, .a, (.n // "-"), (.l // "-")] | @tsv' work/land.geojsonseq > t.tsv
+          echo "--- local names"; cut -f2,3,8 t.tsv | sort | uniq -c | sort -rn | grep -vP '\t-$' | head -40
+          echo "--- owner differs"; cut -f1-6 t.tsv | awk -F'\t' '$4 != "-"' | sort | uniq -c | sort -rn | head -25
+          echo "--- other or no manager"; awk -F'\t' '$2 == "other" || $3 == ""' t.tsv | shuf -n 25 --random-source=<(yes)
+          echo "--- sample"; awk -F'\t' '$1 != "ease"' t.tsv | shuf -n 60 --random-source=<(yes)
+
+      - name: Add it to the published map pack
+        if: github.event_name != 'push'
+        run: |
+          f=work/public_land.pmtiles; TAG="pack-$REGION"; ASSET="$REGION-public-land.pmtiles"
+          mkdir -p /tmp/m
+          if ! gh release download "$TAG" -p "$REGION.json" -D /tmp/m 2>/dev/null; then
+            echo "$REGION: no map pack published yet, skipped"; exit 0
+          fi
+          SIZE=$(stat -c %s "$f"); SHA=$(sha256sum "$f" | cut -d' ' -f1)
+          cp "$f" "/tmp/$ASSET"
+          gh release upload "$TAG" "/tmp/$ASSET" --clobber
+          # Then the manifest, so a phone never sees a checksum for a file that isn't there yet.
+          jq --arg p public_land.pmtiles --argjson s "$SIZE" --arg h "$SHA" --arg a "$ASSET" \
+            '.files = ([.files[] | select(.path != $p)] + [{path: $p, size: $s, sha256: $h, parts: [$a], unzip: false}])
+             | .bytes = (.files | map(.size) | add) | .land_built = (now | todate)' \
+            "/tmp/m/$REGION.json" > "/tmp/$REGION.json"
+          gh release upload "$TAG" "/tmp/$REGION.json" --clobber
+          echo "$REGION: $((SIZE >> 10)) KB published"
