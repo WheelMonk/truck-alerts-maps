@@ -154,9 +154,9 @@ def read_ogim(path):
     wells = points(f"""
         SELECT LATITUDE, LONGITUDE, (MAX(IFNULL(OIL_BBL, 0), 0) + MAX(IFNULL(CONDENSATE_BBL, 0), 0)
                + MAX(IFNULL(GAS_MCF, 0), 0) / 6) / 365.0 AS boe
-        FROM Oil_and_Natural_Gas_Production p
-        WHERE {us} AND boe > 0 AND PROD_YEAR = (SELECT MAX(PROD_YEAR) FROM Oil_and_Natural_Gas_Production
-              WHERE COUNTRY = '{US}' AND STATE_PROV = p.STATE_PROV)""")
+        FROM Oil_and_Natural_Gas_Production
+        WHERE {us} AND boe > 0 AND (STATE_PROV, PROD_YEAR) IN
+              (SELECT STATE_PROV, MAX(PROD_YEAR) FROM Oil_and_Natural_Gas_Production WHERE COUNTRY = '{US}' GROUP BY 1)""")
     measured = {r[0]: r[1] for r in db.execute(
         f"SELECT STATE_PROV, MAX(PROD_YEAR) FROM Oil_and_Natural_Gas_Production WHERE {us} GROUP BY 1")}
     marks = ",".join("?" * len(measured))
