@@ -32,6 +32,8 @@ name: Map packs
 #                         public-land-trails.yml, two days after the monthly run; a map build keeps the published file.
 #   public_land.pmtiles - whose land it is: Forest Service, BLM, parks, state, tribal, military (USGS PAD-US;
 #                         scripts/build_land.py). Built only by public-land.yml; a map build keeps the published file.
+#   business_hours.sqlite - opening hours of named places (OpenStreetMap + chains' store pages; scripts/build_hours.py).
+#                         Built weekly by business-hours.yml; a map build keeps the published file.
 #   assets.zip          - fonts and map icons (Protomaps basemaps-assets) plus pack.json
 # The list of states is states.json.
 # Run it from the Actions tab: Map packs -> Run workflow, with "all" or a list like "virginia,north-carolina".
@@ -306,6 +308,16 @@ jobs:
             echo "No public land published for this state yet."
           fi
 
+      - name: Business hours (kept from the published pack)
+        continue-on-error: true
+        run: |
+          # Made by the Business hours workflow, not here; keep it so this build doesn't drop it.
+          if gh release download "pack-$REGION" -p "$REGION-business-hours.sqlite" -D /tmp/oldhours 2>/dev/null; then
+            cp "/tmp/oldhours/$REGION-business-hours.sqlite" pack/business_hours.sqlite
+          else
+            echo "No business hours published for this state yet."
+          fi
+
       - name: Routing tiles (Valhalla 3.9.2)
         run: |
           # A state that has its piece of the nationwide graph keeps it: the run for all states replaces every
@@ -353,7 +365,7 @@ jobs:
 
           # Split anything over the part size, and describe it all in the manifest.
           FILES='[]'
-          for f in map.pmtiles valhalla_tiles.tar search.sqlite crash_hotspots.json alpr_cameras.json cell_coverage.bin 5g_sites.json radio_frequencies.json.gz elevation.zip public_land_trails.json.gz public_land.pmtiles assets.zip; do
+          for f in map.pmtiles valhalla_tiles.tar search.sqlite crash_hotspots.json alpr_cameras.json cell_coverage.bin 5g_sites.json radio_frequencies.json.gz elevation.zip public_land_trails.json.gz public_land.pmtiles business_hours.sqlite assets.zip; do
             [ -f "pack/$f" ] || continue
             SIZE=$(stat -c %s "pack/$f"); SHA=$(sha256sum "pack/$f" | cut -d' ' -f1)
             BASE="$REGION-${f//_/-}"

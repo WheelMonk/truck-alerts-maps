@@ -1,0 +1,137 @@
+name: Business hours
+
+# Adds business_hours.sqlite (opening hours of gas stations, restaurants, stores and other named places) to each
+# published state map pack, without rebuilding the maps.
+# Two sources: OpenStreetMap's opening_hours tags and All The Places (hours read from chains' own store pages about
+# weekly, CC0). The newest hours win; when nobody can say which are newer, a place counts as open only when both
+# say so. Runs whose week has a public holiday are skipped. See scripts/build_hours.py. No key needed.
+# Runs weekly, on Tuesday after All The Places' weekend run is out.
+# Run it from the Actions tab: Business hours -> Run workflow, with "all" or a list like "virginia,maryland".
+# On a branch it tries Virginia and publishes nothing.
+
+on:
+  workflow_dispatch:
+    inputs:
+      states:
+        description: "States to refresh: all, or slugs separated by commas"
+        default: all
+  schedule:
+    - cron: "0 10 * * 2" # Tuesdays
+  push:
+    branches-ignore: [main]
+    paths: [".github/workflows/business-hours.yml"]
+
+permissions:
+  contents: read
+
+# One shared queue for every workflow that rewrites the <slug>.json pack manifests,
+# so two of them never patch the same manifest at once. GitHub keeps one run going
+# and one waiting per group: a third run cancels the waiting one (re-run it by hand).
+# Branch tries publish nothing, so they stay out of the queue.
+concurrency:
+  group: ${{ github.event_name == 'push' && format('hours-{0}', github.ref) || 'pack-manifests' }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+jobs:
+  chains:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: python3 scripts/test_build_hours.py
+      - id: pick
+        env:
+          WANT: ${{ github.event_name == 'push' && 'virginia' || inputs.states || 'all' }}
+        run: |
+          M=$(jq -c --arg w "$WANT" '($w | gsub(" "; "") | split(",")) as $s
+            | [.states[] | select(.slug as $x | $w == "all" or ($s | index($x))) | {slug, geofabrik}]' states.json)
+          test "$(echo "$M" | jq length)" -gt 0 || { echo "No known state in '$WANT'"; exit 1; }
+          echo "matrix={\"state\":$M}" >> "$GITHUB_OUTPUT"
+      - name: Hours from the chains' store pages
+        run: |
+          set -o pipefail
+          python3 scripts/build_hours.py chains --out chains.jsonl.gz | tee log.txt
+          ls -l chains.jsonl.gz
+          { echo '### Chains'; echo '```'; cat log.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: chain-hours
+          path: chains.jsonl.gz
+          retention-days: 2
+
+  states:
+    permissions:
+      contents: write
+    needs: chains
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix: ${{ fromJson(needs.chains.outputs.matrix) }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REGION: ${{ matrix.state.slug }}
+      GEOFABRIK: ${{ matrix.state.geofabrik }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: chain-hours
+
+      - name: Hours for the state's places
+        run: |
+          set -o pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool >/dev/null
+          mkdir -p work
+          python3 -m venv /tmp/venv && /tmp/venv/bin/pip install -q timezonefinder==9.2.0
+          # Geofabrik sometimes refuses or drops connections when many jobs download at once: keep trying.
+          for try in 1 2 3; do
+            curl -sfL --retry 8 --retry-delay 60 --retry-all-errors "https://download.geofabrik.de/$GEOFABRIK-latest.osm.pbf" -o work/region.osm.pbf && break
+            echo "Download failed (try $try); waiting"; sleep 120
+          done
+          test -s work/region.osm.pbf
+          curl -sfL --retry 8 --retry-delay 60 --retry-all-errors "https://download.geofabrik.de/$GEOFABRIK.poly" -o work/region.poly
+          osmium tags-filter work/region.osm.pbf nwr/amenity nwr/shop nwr/tourism nwr/leisure nwr/office nwr/healthcare nwr/craft -o work/poi.osm.pbf --overwrite
+          rm work/region.osm.pbf
+          osmium export work/poi.osm.pbf -f geojsonseq -a type,id,timestamp -o work/poi.geojsonseq --overwrite
+          /tmp/venv/bin/python scripts/build_hours.py state --osm work/poi.geojsonseq --poly work/region.poly \
+            --chains chains.jsonl.gz --out work/business_hours.sqlite | tee work/log.txt
+          { echo "### $REGION"; echo '```'; cat work/log.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Look at the result (branch tries only)
+        if: github.event_name == 'push'
+        run: |
+          sqlite3 -separator ' | ' work/business_hours.sqlite "SELECT p.src, p.date, p.name, p.kind, p.addr, z.name, w.hours
+            FROM place p JOIN zone z ON z.id = p.zone LEFT JOIN week w ON w.id = p.week ORDER BY p.id * 7919 % 10007 LIMIT 60"
+          echo "--- strictest of both"
+          sqlite3 -separator ' | ' work/business_hours.sqlite "SELECT p.name, p.kind, w.hours FROM place p JOIN week w ON w.id = p.week WHERE p.src = 2 LIMIT 25"
+          sqlite3 work/business_hours.sqlite "SELECT count(*) || ' different weeks' FROM week; SELECT zone.name, count(*) FROM zone JOIN place ON zone.id = place.zone GROUP BY 1"
+
+      - name: Add them to the published map pack
+        if: github.event_name != 'push'
+        run: |
+          f=work/business_hours.sqlite; TAG="pack-$REGION"; ASSET="$REGION-business-hours.sqlite"
+          mkdir -p /tmp/m
+          if ! gh release download "$TAG" -p "$REGION.json" -D /tmp/m 2>/dev/null; then
+            echo "$REGION: no map pack published yet, skipped"; exit 0
+          fi
+          # A sudden big drop (a source broke) keeps the published hours.
+          if gh release download "$TAG" -p "$ASSET" -O /tmp/old.sqlite --clobber 2>/dev/null; then
+            OLD=$(sqlite3 /tmp/old.sqlite "SELECT count(week) FROM place"); NEW=$(sqlite3 "$f" "SELECT count(week) FROM place")
+            if [ "$OLD" -ge 100 ] && [ $((NEW * 10)) -lt $((OLD * 7)) ]; then
+              echo "::warning::$REGION: places with hours dropped from $OLD to $NEW; keeping the published file"; exit 0
+            fi
+          fi
+          SIZE=$(stat -c %s "$f"); SHA=$(sha256sum "$f" | cut -d' ' -f1)
+          cp "$f" "/tmp/$ASSET"
+          gh release upload "$TAG" "/tmp/$ASSET" --clobber
+          # Then the manifest, so a phone never sees a checksum for a file that isn't there yet.
+          jq --arg p business_hours.sqlite --argjson s "$SIZE" --arg h "$SHA" --arg a "$ASSET" \
+            '.files = ([.files[] | select(.path != $p)] + [{path: $p, size: $s, sha256: $h, parts: [$a], unzip: false}])
+             | .bytes = (.files | map(.size) | add) | .hours_built = (now | todate)' \
+            "/tmp/m/$REGION.json" > "/tmp/$REGION.json"
+          gh release upload "$TAG" "/tmp/$REGION.json" --clobber
+          echo "$REGION: $(sqlite3 "$f" "SELECT count(week) FROM place") places with hours published"
