@@ -70,6 +70,14 @@ OpenStreetMap already has keeps OpenStreetMap's line and gets the agency's detai
 ones (parallel tracks) are left off and listed in the `trail-review` release. Built by the **Public land trails** workflow
 (monthly, and Actions → Public land trails → Run workflow); no key needed. Try the matching: `python3 scripts/test_build_trails.py`.
 
+`public_land.pmtiles` says whose land it is: vector tiles (layer `land`) of the areas agencies, tribes and land trusts hold,
+military land, special areas on top of them (wilderness, national monuments) and conservation easements on private land,
+from USGS [PAD-US 4.1](https://doi.org/10.5066/P96WBCHS). The app shades the map from it and looks up the zoom 12 tile under
+the truck to answer "whose land am I on?" offline. Outer forest and park boundaries are left out because they take in private
+land, and easements carry no names because many are the landowner's. Built by `scripts/build_land.py` in the **Public land**
+workflow (Actions → Public land → Run workflow), started by hand when USGS puts out a new version, about once a year; map
+builds keep the file. The build stops if any sampled shape is missing from the tiles. Test: `python3 scripts/test_build_land.py`.
+
 **Work zones (live):** the **Work zones** workflow runs every hour. It reads every feed in USDOT's
 [WZDx Feed Registry](https://data.transportation.gov/d/69qe-yiui): the work zone feeds that state DOTs, toll roads
 and some cities publish in one shared format. From those it writes `roadwork-<state>.json.gz` (work zones, detours, lane and road
@@ -105,6 +113,7 @@ Virginia Department of Transportation crash data.
 Cell coverage: FCC National Broadband Map (public domain, US government work); carriers' own filings, not drive tests.
 Elevation: Terrain Tiles on AWS Open Data (Mapzen), from SRTM and USGS 3DEP (public domain, US government work).
 Radio frequencies: FCC Universal Licensing System (public domain, US government work); licensees' own filings.
+Public land: USGS Gap Analysis Project, PAD-US 4.1 (public domain); approximate boundaries, not a legal document.
 Public land roads and trails: U.S. Fish and Wildlife Service MAPLand Act layers (US government work; not a legal document, posted signs come first).
 5G sites: OpenCelliD (opencellid.org), licensed under CC BY-SA 4.0.
 Work zones: the state, toll road and city feeds listed in the USDOT WZDx Feed Registry (public agency data).
