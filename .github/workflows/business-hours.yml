@@ -85,8 +85,8 @@ jobs:
         run: |
           set -o pipefail
           sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool >/dev/null
-          python3 -m venv /tmp/venv && /tmp/venv/bin/pip install -q timezonefinder==9.2.0
           mkdir -p work
+          python3 -m venv /tmp/venv && /tmp/venv/bin/pip install -q timezonefinder==9.2.0
           # Geofabrik sometimes refuses or drops connections when many jobs download at once: keep trying.
           for try in 1 2 3; do
             curl -sfL --retry 8 --retry-delay 60 --retry-all-errors "https://download.geofabrik.de/$GEOFABRIK-latest.osm.pbf" -o work/region.osm.pbf && break
