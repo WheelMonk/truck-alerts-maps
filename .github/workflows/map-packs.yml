@@ -57,8 +57,10 @@ on:
   schedule:
     - cron: "0 7 3 * *"
   # Also runs when this file changes on a branch, so the pipeline is tested before it reaches main.
+  # Not for Dependabot's branches: they open several at once, and each run here publishes Virginia and
+  # takes the one waiting place in the pack-manifests queue, which cancels whatever was waiting there.
   push:
-    branches-ignore: [main]
+    branches-ignore: [main, "dependabot/**"]
     paths: [".github/workflows/map-packs.yml", "states.json", "scripts/**"]
 
 permissions:
