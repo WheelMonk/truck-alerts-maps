@@ -46,7 +46,7 @@ jobs:
       - name: Build
         run: |
           python3 -m venv venv
-          venv/bin/pip install --quiet numpy==2.3.5 pyogrio==0.11.1
+          venv/bin/pip install --quiet numpy==2.3.5 pyogrio==0.12.1
           venv/bin/python scripts/test_build_oilfield.py
           venv/bin/python scripts/build_oilfield.py --out out --work work
 
