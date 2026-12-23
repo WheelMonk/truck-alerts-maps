@@ -1,0 +1,36 @@
+name: App voices
+
+# Puts the app's ready-made voices (Piper, public domain recordings) in release "voices", where phones
+# download them from. Nothing to refresh on a schedule: it only runs when the list changes, or by hand.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - scripts/build_voices.py
+      - .github/workflows/voices.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: voices
+
+jobs:
+  voices:
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Collect and check the voices
+        run: python3 scripts/build_voices.py --out voices
+      - name: Publish
+        run: |
+          gh release view voices >/dev/null 2>&1 || gh release create voices --latest=false \
+            --title "App voices" \
+            --notes "Ready-made Piper voices for the app, made from public domain recordings (see each MODEL_CARD). The app downloads them from Settings -> Alert voice."
+          gh release upload voices voices/* --clobber

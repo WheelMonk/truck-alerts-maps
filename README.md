@@ -144,6 +144,9 @@ NICB's yearly Hot Spots report (hand-kept in `legal/theft-metros.csv`), with US 
 rates** workflow every October 1 (`scripts/build_crime.py`). Citywide yearly rates, not neighborhoods. The app shows
 them on the route card, says a heads-up 2 miles before the city line and reminds the driver to lock up when parking.
 
+**App voices** (release `voices`): ready-made Piper voices the app can speak alerts with, each with its model card. All list public domain
+recordings. Built by `.github/workflows/voices.yml` only when the list in `scripts/build_voices.py` changes.
+
 **Fuel prices** (release `fuel-prices`, `fuel-prices.json`): this week's average pump price per state for regular, midgrade
 and premium gasoline and diesel, from the US Energy Information Administration's Gasoline and Diesel Fuel Update (public
 domain, no key). EIA only surveys nine states on their own (California only for diesel); the others get their region's
