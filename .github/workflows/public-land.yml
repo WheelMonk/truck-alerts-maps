@@ -39,7 +39,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - id: pick
         env:
-          WANT: ${{ github.event_name == 'push' && 'virginia,arizona' || inputs.states }}
+          WANT: ${{ github.event_name == 'push' && 'virginia,oklahoma' || inputs.states }}
         run: |
           S=$(jq -c --arg w "$WANT" '($w | gsub(" "; "") | split(",")) as $s
             | [.states[].slug | select(. as $x | $w == "all" or ($s | index($x)))]' states.json)
@@ -81,7 +81,8 @@ jobs:
         if: github.event_name == 'push'
         run: |
           jq -r '.properties | [.c, .g, .m, (.o // "-"), .d, .a, (.n // "-"), (.l // "-")] | @tsv' work/land.geojsonseq > t.tsv
-          echo "--- proclamation records kept"; jq -r '.properties | select(.FeatClass == "Proclamation" and .Des_Tp != "MIL") | [.Des_Tp, .Mang_Name, .Own_Name, .Unit_Nm, .GIS_Acres] | @tsv' work/*-raw.geojsonseq | head -40
+          echo "--- tribal land"; awk -F'\t' '$2 == "trib"' t.tsv | sort | uniq -c | sort -rn | head -60
+          echo "--- tribal records in the source"; jq -r '.properties | select(.Des_Tp == "TRIBL") | [.Unit_Nm, .Loc_Mang, .GIS_Acres] | @tsv' work/*-raw.geojsonseq | head -60
           echo "--- local names"; cut -f2,3,8 t.tsv | sort | uniq -c | sort -rn | grep -vP '\t-$' | head -40
           echo "--- owner differs"; cut -f1-6 t.tsv | awk -F'\t' '$4 != "-"' | sort | uniq -c | sort -rn | head -25
           echo "--- other or no manager"; awk -F'\t' '$2 == "other" || $3 == ""' t.tsv | shuf -n 25 --random-source=<(yes)
