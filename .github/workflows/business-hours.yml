@@ -108,7 +108,7 @@ jobs:
             FROM place p JOIN zone z ON z.id = p.zone LEFT JOIN week w ON w.id = p.week ORDER BY p.id * 7919 % 10007 LIMIT 60"
           echo "--- strictest of both"
           sqlite3 -separator ' | ' work/business_hours.sqlite "SELECT p.name, p.kind, w.hours FROM place p JOIN week w ON w.id = p.week WHERE p.src = 2 LIMIT 25"
-          sqlite3 work/business_hours.sqlite "SELECT count(*) || ' different weeks' FROM week; SELECT name, count(*) FROM zone JOIN place ON zone.id = place.zone GROUP BY 1"
+          sqlite3 work/business_hours.sqlite "SELECT count(*) || ' different weeks' FROM week; SELECT zone.name, count(*) FROM zone JOIN place ON zone.id = place.zone GROUP BY 1"
 
       - name: Add them to the published map pack
         if: github.event_name != 'push'
