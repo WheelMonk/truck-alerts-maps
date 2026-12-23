@@ -150,10 +150,11 @@ def fetch(state, work):
     os.makedirs(work, exist_ok=True)
     path = os.path.join(work, f"{state}.zip")
     url = f"{ITEM}?name={FILE.format(state)}"
-    for i in range(5):
+    # ScienceBase answers 404 for files it has while its storage is out of reach, sometimes for many minutes.
+    waits = [30, 60, 120, 300, 600, 900, 1200]
+    for i in range(len(waits) + 1):
         try:
-            # curl, because ScienceBase answers Python's own downloader with 404.
-            subprocess.run(["curl", "-sSfL", "--max-time", "1500", "-o", path, url], check=True)
+            subprocess.run(["curl", "-sSfL", "--connect-timeout", "30", "--max-time", "1500", "-o", path, url], check=True)
             with zipfile.ZipFile(path) as z:  # a web page instead of the file fails here
                 names = [n for n in z.namelist() if ".gdb/" in n]
                 if not names:
@@ -167,10 +168,10 @@ def fetch(state, work):
             log(f"{state}: geodatabase ready")
             return
         except Exception as e:  # noqa: BLE001 - any failure is worth another try
-            if i == 4:
+            if i == len(waits):
                 raise
-            log(f"retrying after: {e}")
-            time.sleep(30 * (i + 1))
+            log(f"trying again in {waits[i]} s: {e}")
+            time.sleep(waits[i])
 
 
 def read_state(state, work):
