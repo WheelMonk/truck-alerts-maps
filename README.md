@@ -156,7 +156,10 @@ sites, as squares of about a third of a mile. A square counts when wells within 
 (gas included), a gas flare that burned 10+ million cubic feet last year is within 3 miles, or a gas processing plant is within
 1.25 miles; `scripts/build_oilfield.py` says where those distances come from. It's an estimate from where the sites are, not a
 measurement. From the [Oil and Gas Infrastructure Mapping database](https://doi.org/10.5281/zenodo.7466757) (OGIM, Environmental
-Defense Fund, CC BY 4.0; regrouped into zones). Its state production figures are from 2022, and it has no wells at all for some
-states with small oilfields (Virginia, Illinois and Indiana among them), where only flares and gas plants count. Built by the
+Defense Fund, CC BY 4.0; regrouped into zones). Its state production figures are from 2022. It has no wells for
+Virginia, Illinois and Indiana, so those come from the federal HIFLD well list ([copy on
+Zenodo](https://doi.org/10.5281/zenodo.19950369), CC BY 4.0) as of 2014 to 2016, with each state's 2024 production from the
+Energy Information Administration spread evenly over its wells. Other states without a well list show only flares and gas plants.
+Built by the
 **Oilfield air** workflow every three months (checks: `python3 scripts/test_build_oilfield.py`). The app shows the stretches on
 the route card and says a heads-up 2 miles before each.
