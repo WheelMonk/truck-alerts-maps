@@ -26,7 +26,9 @@ import argparse
 import collections
 import glob
 import json
+import math
 import os
+import random
 import re
 import subprocess
 import sys
@@ -210,7 +212,8 @@ def drop_repeats(items):
     shapes = [g for _, g in items]
     tree = STRtree(shapes)
     areas = [g.area for g in shapes]
-    for i, j in zip(*tree.query(shapes, predicate="intersects")):
+    # By box first: comparing sizes and names is much cheaper than comparing big shapes.
+    for i, j in zip(*tree.query(shapes)):
         if i >= j or not (keep[i] and keep[j]):
             continue
         a, b = items[i][0], items[j][0]
@@ -248,6 +251,8 @@ def clean(feats):
             stats["left out"] += 1
             continue
         g = shape(f["geometry"])
+        # About a meter: far finer than the data, and much faster to work with.
+        g = g.simplify(1e-5)
         if not g.is_valid:
             g = make_valid(g)
         parts = polygons(g)
@@ -263,23 +268,64 @@ def clean(feats):
 
 def cmd_clean(a):
     from shapely.geometry import mapping
+    t = time.time()
     feats = read_state(CODES[a.state], a.work)
+    log(f"read in {time.time() - t:.0f} s")
     items, stats = clean(feats)
+    log(f"cleaned after {time.time() - t:.0f} s")
     with open(a.out, "w", encoding="utf-8") as f:
         for p, g in items:
-            # Special areas and easements aren't drawn, only looked up, so they're only in the closest zoom.
-            z = {"minzoom": ZOOM} if p["c"] != "own" else {}
-            f.write(json.dumps({"type": "Feature", "properties": p, "tippecanoe": {"layer": "land", **z}, "geometry": mapping(g)}, ensure_ascii=False) + "\n")
+            f.write(json.dumps({"type": "Feature", "properties": p, "geometry": mapping(g)}, ensure_ascii=False) + "\n")
     log(f"{a.state}: {len(feats):,} records, {len(items):,} kept; " + ", ".join(f"{k} {n:,}" for k, n in stats.items()))
     log("by kind: " + ", ".join(f"{k} {n:,}" for k, n in collections.Counter((p["c"], p["g"]) for p, _ in items).most_common()))
 
 
+def tile_of(lon, lat, z=ZOOM):
+    n = 1 << z
+    return int((lon + 180) / 360 * n), int((1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * n)
+
+
+def check(src, tiles, most=400):
+    """Looks up a point inside [most] of the shapes, the way the app does. A shape missing from the closest zoom would
+    make the app say "probably private" on public land, so any miss stops the build."""
+    from shapely.geometry import Point, shape
+    lines = [ln for ln in open(src, encoding="utf-8")]
+    random.Random(1).shuffle(lines)
+    tried, missing = 0, []
+    for ln in lines:
+        if tried == most:
+            break
+        f = json.loads(ln)
+        part = max(polygons(shape(f["geometry"])), key=lambda g: g.area)
+        # Slivers narrower than a few tile units (about 2 m each) can vanish when the tile rounds them.
+        if part.buffer(-5e-5).is_empty:
+            continue
+        p = part.buffer(-5e-5).representative_point()
+        tried += 1
+        x, y = tile_of(p.x, p.y)
+        out = subprocess.run(["tippecanoe-decode", tiles, str(ZOOM), str(x), str(y)], capture_output=True, text=True, check=True).stdout
+        tile = json.loads(out)
+        found = tile["properties"].get("zoom") == ZOOM and any(
+            g["properties"] == f["properties"] and shape(g["geometry"]).buffer(0).covers(Point(p.x, p.y))
+            for layer in tile["features"] for g in layer["features"])
+        if not found:
+            missing.append((f["properties"], round(p.x, 5), round(p.y, 5)))
+    log(f"checked {tried} shapes in the tiles, {len(missing)} missing")
+    if missing:
+        raise RuntimeError(f"shapes missing from the tiles: {missing[:5]}")
+
+
 def cmd_tiles(a):
-    # Every shape must be in the closest zoom, because the app looks up points there: nothing is dropped or merged away.
-    subprocess.run(["tippecanoe", "-q", "-o", a.out, "--force", "-Z5", f"-z{ZOOM}", "--detect-shared-borders", "--no-feature-limit",
-                    "--maximum-tile-bytes=3000000", "--drop-smallest-as-needed", "--no-tiny-polygon-reduction-at-maximum-zoom",
-                    "--simplification-at-maximum-zoom=1", "--name=Public land", "--attribution=USGS PAD-US 4.1", a.src], check=True)
+    # Every shape must be in the closest zoom, because the app looks up points there. Special areas and easements
+    # aren't drawn, only looked up, so they're only there. (A minzoom on each shape would do that too, but tippecanoe
+    # 2.49 then silently drops shapes that start at nearly the same spot; a filter doesn't.)
+    only = {"land": ["any", ["==", "c", "own"], [">=", "$zoom", ZOOM]]}
+    subprocess.run(["tippecanoe", "-q", "-o", a.out, "--force", "-l", "land", "-Z5", f"-z{ZOOM}", "-j", json.dumps(only),
+                    "--detect-shared-borders", "--no-feature-limit", "--maximum-tile-bytes=3000000", "--drop-smallest-as-needed",
+                    "--no-tiny-polygon-reduction-at-maximum-zoom", "--simplification-at-maximum-zoom=1",
+                    "--name=Public land", "--attribution=USGS PAD-US 4.1", a.src], check=True)
     log(f"{a.out}: {os.path.getsize(a.out) / 1e6:.1f} MB")
+    check(a.src, a.out)
 
 
 def main():

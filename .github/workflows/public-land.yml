@@ -17,7 +17,7 @@ on:
         default: all
   push:
     branches-ignore: [main]
-    paths: [".github/workflows/public-land.yml", "scripts/build_land.py", "scripts/test_build_land.py"]
+    paths: [".github/workflows/public-land.yml", "land/**"]
 
 permissions:
   contents: read
