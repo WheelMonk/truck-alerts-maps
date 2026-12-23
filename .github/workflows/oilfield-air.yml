@@ -1,0 +1,65 @@
+name: Oilfield air
+
+# Where the air may be worse because of oil and gas sites, for the app's route card and spoken heads-up.
+# scripts/build_oilfield.py reads OGIM (Environmental Defense Fund, CC BY 4.0, from Zenodo; no key) and puts
+# these in release "oilfield-air":
+#   oilfield-air-<state>.txt.gz   squares near busy wells, gas flares and gas plants, one small file per state
+#   oilfield-air-index.json       counts, data years and square miles per state
+# Phones download the files of the states they have maps for, about once a month.
+# OGIM comes out about once or twice a year, so this runs every three months, or by hand.
+# Doesn't touch the map pack manifests, so it has its own queue.
+#
+# Pushing a claude/** branch that changes the script or this file runs a test build (no publishing).
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 11 10 1,4,7,10 *"
+  push:
+    branches: ["main", "claude/**"]
+    paths:
+      - scripts/build_oilfield.py
+      - scripts/test_build_oilfield.py
+      - .github/workflows/oilfield-air.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: oilfield-air
+  cancel-in-progress: false
+
+jobs:
+  build:
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android && df -h /
+
+      - name: Build
+        run: |
+          python3 -m venv venv
+          venv/bin/pip install --quiet numpy==2.3.5
+          venv/bin/python scripts/test_build_oilfield.py
+          venv/bin/python scripts/build_oilfield.py --out out --work work
+
+      - name: Summary
+        run: |
+          jq 'del(.states)' out/oilfield-air-index.json
+          jq -r '.states | to_entries[] | "\(.key): \(.value.square_miles) sq mi, \(.value.bytes) bytes"' out/oilfield-air-index.json
+          test "$(ls out/*.txt.gz | wc -l)" = 51
+
+      - name: Publish
+        if: github.ref == 'refs/heads/main'
+        run: |
+          gh release view oilfield-air >/dev/null 2>&1 || gh release create oilfield-air --latest=false \
+            --title "Oilfield air quality zones" \
+            --notes "Squares near busy oil and gas wells, gas flares and gas plants, one file per state, made from the Oil and Gas Infrastructure Mapping (OGIM) database by the Environmental Defense Fund and MethaneSAT, CC BY 4.0, https://doi.org/10.5281/zenodo.7466757. Changed: sites regrouped into zones. An estimate, not an air measurement. The app downloads its states' files by itself."
+          gh release upload oilfield-air out/*.txt.gz out/oilfield-air-index.json --clobber
