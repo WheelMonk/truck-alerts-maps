@@ -180,7 +180,11 @@ def query(get, base, layer, where="1=1"):
         q = urllib.parse.urlencode({"where": where, "orderByFields": "OBJECTID DESC", "outFields": "*", "outSR": 4326, "f": "geojson",
                                     "returnGeometry": "true", "resultOffset": offset, "resultRecordCount": 1000})
         data = get(f"{base}/{layer}/query?{q}")
-        doc = json.loads(data.decode("utf-8-sig"))
+        try:
+            doc = json.loads(data.decode("utf-8-sig"))
+        except ValueError:
+            head = re.sub(r"\s+", " ", data[:400].decode("utf-8", "replace")).strip()
+            raise ValueError(f"layer {layer}: not JSON ({len(data):,} bytes): {head[:200]}") from None
         if isinstance(doc, dict) and doc.get("error"):
             raise RuntimeError(f"layer {layer}: {str(doc['error'].get('message') or doc['error'])[:120]}")
         feats = doc.get("features") or []
