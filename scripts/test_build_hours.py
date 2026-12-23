@@ -104,6 +104,8 @@ with tempfile.TemporaryDirectory() as d:
         osm(5, -77.4, T26, amenity="parking", name="Lot"),
         osm(6, -77.5, T26, amenity="fast_food", name="Arby's", **{"brand:wikidata": "Q6", "opening_hours": "Mo-Su 10:00-23:00"}),
     ]
+    # Joe's mapped again on the same spot, without hours, twice.
+    lines += [osm(i, -77.2, T26, amenity="cafe", name="Joe's") for i in (7, 8)]
     src = os.path.join(d, "o.seq"); open(src, "w").write("\n".join("\x1e" + x for x in lines))
     poly = os.path.join(d, "p.poly"); open(poly, "w").write("va\n1\n -84 36\n -75 36\n -75 40\n -84 40\nEND\nEND\n")
     c = lambda i, lon, k, w, h: {"id": i, "s": "s", "k": k, "p": [37.0002, lon], "n": [], "w": w, "h": h, "d": "2026-12-12"}  # noqa: E731
@@ -115,6 +117,7 @@ with tempfile.TemporaryDirectory() as d:
     out = os.path.join(d, "h.sqlite")
     b.state(argparse.Namespace(osm=src, poly=poly, chains=ch, out=out), zone_at=lambda *_: "America/New_York")
     db = sqlite3.connect(out)
+    eq(db.execute("SELECT count(*) FROM place").fetchone()[0], 5, "no parking lots, no doubles")
     rows = {n: (k, h, s, dd) for n, k, h, s, dd in db.execute("SELECT p.name, p.kind, w.hours, p.src, p.date FROM place p LEFT JOIN week w ON w.id = p.week")}
     db.close()
     eq(rows["Sheetz"], ("Gas station", text("24/7"), 1, "2026-12-12"), "newer chain hours")
@@ -122,5 +125,4 @@ with tempfile.TemporaryDirectory() as d:
     eq(rows["Joe's"], ("Cafe", "|".join(["420-900"] * 5) + "|x|x", 0, None), "OpenStreetMap only")
     eq(rows["7-Eleven"], ("Convenience store", None, 0, None), "pump hours never stand in for the store")
     eq(rows["Arby's"], ("Fast food", "|".join(["660-1320"] * 7), 2, None), "strictest of both")
-    eq(len(rows), 5, "no parking lots")
 print("build_hours: all checks passed")

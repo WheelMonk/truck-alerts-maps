@@ -498,7 +498,9 @@ def write(path, places, zone_at, built):
         w = None if o["final"] is None else weeks.setdefault(week_text(o["final"]), len(weeks) + 1)
         z = zones.setdefault(zone_at(lat, lon) or "America/New_York", len(zones) + 1)
         rows.append((round(lat, 6), round(lon, 6), o["name"], label_of(o["k"]), o["addr"], w, z, o["src"], o["date"]))
-    rows.sort()
+    # The same place mapped twice on one spot: keep one, with hours if either has them.
+    rows.sort(key=lambda r: (r[:4], r[5] is None))
+    rows = [r for i, r in enumerate(rows) if i == 0 or r[:4] != rows[i - 1][:4]]
     db.executemany("INSERT INTO week VALUES (?,?)", [(i, t) for t, i in weeks.items()])
     db.executemany("INSERT INTO zone VALUES (?,?)", [(i, t) for t, i in zones.items()])
     db.executemany("INSERT INTO place(lat, lon, name, kind, addr, week, zone, src, date) VALUES (?,?,?,?,?,?,?,?,?)", rows)
