@@ -150,3 +150,13 @@ domain, no key). EIA only surveys nine states on their own (California only for 
 average, and the file names the area each price is for. Built by the **Fuel prices** workflow Monday to Wednesday evenings
 (`scripts/build_fuel_prices.py`; checks: `python3 scripts/test_build_fuel_prices.py`). The app uses it for the trip fuel cost
 on the route card.
+
+**Oilfield air** (release `oilfield-air`, `oilfield-air-<state>.txt.gz`): where the air may be worse because of oil and gas
+sites, as squares of about a third of a mile. A square counts when wells within 1.25 miles produce 100+ barrels a day together
+(gas included), a gas flare that burned 10+ million cubic feet last year is within 3 miles, or a gas processing plant is within
+1.25 miles; `scripts/build_oilfield.py` says where those distances come from. It's an estimate from where the sites are, not a
+measurement. From the [Oil and Gas Infrastructure Mapping database](https://doi.org/10.5281/zenodo.7466757) (OGIM, Environmental
+Defense Fund, CC BY 4.0; regrouped into zones). Its state production figures are from 2022, and it has no wells at all for some
+states with small oilfields (Virginia, Illinois and Indiana among them), where only flares and gas plants count. Built by the
+**Oilfield air** workflow every three months (checks: `python3 scripts/test_build_oilfield.py`). The app shows the stretches on
+the route card and says a heads-up 2 miles before each.
