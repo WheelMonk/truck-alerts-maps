@@ -6,6 +6,7 @@ name: App voices
 on:
   workflow_dispatch:
   push:
+    branches: ["main", "claude/**"] # a claude/ branch only checks the files, main publishes them
     paths:
       - scripts/build_voices.py
       - .github/workflows/voices.yml
@@ -29,6 +30,7 @@ jobs:
       - name: Collect and check the voices
         run: python3 scripts/build_voices.py --out voices
       - name: Publish
+        if: github.ref == 'refs/heads/main'
         run: |
           gh release view voices >/dev/null 2>&1 || gh release create voices --latest=false \
             --title "App voices" \
