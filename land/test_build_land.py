@@ -43,6 +43,14 @@ q = P(rec(own=("FED", "BLM"), mang=("LOC", "CNTY"), d="LREC", name="SARA PARK", 
 assert (q["g"], q["o"], q["l"], q["n"]) == ("local", "BLM", "Mohave County", "Sara Park"), q
 assert "l" not in P(rec(own=("LOC", "CITY"), mang=("LOC", "CITY"), d="LP", lm="City Land"))
 assert "l" not in P(rec(own=("LOC", "CITY"), mang=("LOC", "CITY"), d="LP", lm="Unknown"))
+# Names are put the way they're said; codes and parcel numbers aren't names.
+for raw, want in [("Peoria, City of", "City of Peoria"), ("FLAGSTAFF CITY OF", "City of Flagstaff"), ("Los Angeles, County of", "Los Angeles County"),
+                  ("San Francisco, City and County of", "City and County of San Francisco"), ("PIMA COUNTY", "Pima County"),
+                  ("Marin County Parks Department, County of", "Marin County Parks Department"), ("City of Mesa", "City of Mesa"), ("G2101", None)]:
+    assert P(rec(own=("LOC", "CITY"), mang=("LOC", "CITY"), d="LP", lm=raw)).get("l") == want, raw
+for raw, want in [("217-09-017B", None), ("Loth429", None), ("7 Mile Ballpark", "7 Mile Ballpark"), ("Section 36", "Section 36"),
+                  ("SOLDIER'S CREEK PARK", "Soldier's Creek Park"), ("Mt. Rogers", "Mt. Rogers")]:
+    assert P(rec(name=raw)).get("n") == want, raw
 
 feat = lambda r, g: {"type": "Feature", "properties": r, "geometry": g}  # noqa: E731
 sp = dict(own=("STAT", "SDC"), d="SP")

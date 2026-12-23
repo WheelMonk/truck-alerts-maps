@@ -42,6 +42,7 @@ FIELDS = ["FeatClass", "Category", "Own_Type", "Own_Name", "Loc_Own", "Mang_Type
           "Loc_Nm", "Pub_Access", "GIS_Acres"]
 ZOOM = 12
 BATCH = 200
+PAUSE = 2  # seconds between requests: the service allows 60 a minute from everyone together
 CODES = {
     "alabama": "AL", "alaska": "AK", "arizona": "AZ", "arkansas": "AR", "california": "CA", "colorado": "CO",
     "connecticut": "CT", "delaware": "DE", "district-of-columbia": "DC", "florida": "FL", "georgia": "GA",
@@ -106,8 +107,9 @@ def local_name(p, m):
         return ""
     for k in ("Loc_Mang", "Loc_Own"):
         s = text(p.get(k))
-        if 4 < len(s) <= 60 and not re.search(r"(?i)unknown|_|\bland$|^(city|county|state|local|private|federal|joint|regional)\b(?! of)", s):
-            return s
+        # Digits are parcel, account or census codes.
+        if 4 < len(s) <= 60 and not re.search(r"(?i)unknown|_|\d|\bland$|^(city|county|state|local|private|federal|joint|regional)\b(?! (of|and))", s):
+            return forward(title(s))
     return ""
 
 
@@ -134,16 +136,34 @@ def props(p):
         loc = local_name(p, m)
         if loc:
             out["l"] = loc
-    if name and d not in FARMS and len(name) > 2:
-        out["n"] = tidy(name)
+    name = tidy(name)
+    if d not in FARMS and len(name) > 2:
+        out["n"] = name
     return out
 
 
+def title(s):
+    """PAD-US has some names in capitals."""
+    if not s.isupper() or len(s) < 6:
+        return s
+    words = [w.lower() if i and w in ("OF", "AND", "THE", "AT", "IN", "ON", "FOR") else w.capitalize() for i, w in enumerate(s.split(" "))]
+    return " ".join(words)
+
+
+def forward(s):
+    """"Peoria, City of" is said "City of Peoria", and "Los Angeles, County of" is "Los Angeles County"."""
+    m = re.fullmatch(r"(?i)(.+?),? (city|town|village|borough|township|county|city and county) of", s)
+    if not m:
+        return s
+    who, kind = m.group(1), m.group(2)
+    if re.search(r"(?i)\b(department|dept|division|parks|district|county)\b", who):
+        return who
+    return f"{who} County" if kind.lower() == "county" else f"{kind[0].upper()}{kind[1:]} of {who}"
+
+
 def tidy(name):
-    """PAD-US has some names in capitals or as codes."""
-    if name.isupper() and len(name) > 5:
-        name = name.title()
-    return name[:90]
+    """The name to say, or "" when it's only a parcel number ("217-09-017B", "Loth429")."""
+    return "" if re.fullmatch(r"(?i)[a-z]{0,4}[\W\d][\W\da-z]?[\W\d]*[a-z]{0,2}", name) else title(name)[:90]
 
 
 # ---------------------------------------------------------------- steps
@@ -153,10 +173,18 @@ def ask(path, tries=6, **form):
     cmd = ["curl", "-sSf", "--compressed", "--connect-timeout", "30", "--max-time", "600", SERVICE + path]
     for k, v in form.items():
         cmd += ["--data-urlencode", f"{k}={v}"]
-    for i in range(tries):
+    busy = 0
+    i = 0
+    while True:
+        time.sleep(PAUSE)
         try:
             d = json.loads(subprocess.run(cmd, capture_output=True, check=True).stdout)
             if "error" in d:
+                # Over its limit. That says nothing about this request, so it isn't counted as a failed try.
+                if d["error"].get("code") == 429 and busy < 30:
+                    busy += 1
+                    time.sleep(random.uniform(60, 90))
+                    continue
                 raise RuntimeError(d["error"])
             return d
         except Exception as e:  # noqa: BLE001 - any failure is worth another try
@@ -165,6 +193,7 @@ def ask(path, tries=6, **form):
             why = getattr(e, "stderr", b"") or str(e)[:300]
             log(f"trying again in {5 << i} s: {why}")
             time.sleep(5 << i)
+            i += 1
 
 
 def records(ids):
@@ -253,7 +282,7 @@ def polygons(g):
 
 
 def clean(feats):
-    from shapely import make_valid
+    from shapely import GEOSException, make_valid
     from shapely.geometry import MultiPolygon, shape
     items, stats = [], collections.Counter()
     for f in feats:
@@ -265,7 +294,10 @@ def clean(feats):
         # About a meter: far finer than the data, and much faster to work with.
         g = g.simplify(1e-5)
         if not g.is_valid:
-            g = make_valid(g)
+            try:
+                g = make_valid(g)
+            except GEOSException:  # GEOS can't repair a few shapes with rings that collapse to a line
+                g = g.buffer(0)
         parts = polygons(g)
         if not parts:
             stats["no shape"] += 1
