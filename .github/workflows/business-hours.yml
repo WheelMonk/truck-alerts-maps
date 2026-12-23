@@ -2,7 +2,7 @@ name: Business hours
 
 # Adds business_hours.sqlite (opening hours of gas stations, restaurants, stores and other named places) to each
 # published state map pack, without rebuilding the maps.
-# Sources: OpenStreetMap's opening_hours tags and All The Places (hours read from chains' own store pages about
+# Two sources: OpenStreetMap's opening_hours tags and All The Places (hours read from chains' own store pages about
 # weekly, CC0). The newest hours win; when nobody can say which are newer, a place counts as open only when both
 # say so. Runs whose week has a public holiday are skipped. See scripts/build_hours.py. No key needed.
 # Runs weekly, on Tuesday after All The Places' weekend run is out.
