@@ -1,0 +1,96 @@
+name: Flood zones
+
+# Adds flood_zones.pmtiles (FEMA's high-risk flood areas) to each published state map pack, without rebuilding
+# the maps. When a flood warning covers part of a route, the app uses it to say which stretches lie lowest, offline.
+# Source: FEMA's National Flood Hazard Layer (US government work, no key); see scripts/build_flood_zones.py.
+# FEMA updates maps county by county, so once or twice a year is plenty: this runs only when started by hand.
+# A map build keeps the published file.
+# Run it from the Actions tab: Flood zones -> Run workflow, with "all" or a list like "virginia,maryland".
+# On a branch it tries a small state and publishes nothing.
+
+on:
+  workflow_dispatch:
+    inputs:
+      states:
+        description: "States to refresh: all, or slugs separated by commas"
+        default: all
+  push:
+    branches-ignore: [main]
+    paths: [".github/workflows/flood-zones.yml", "scripts/build_flood_zones.py", "scripts/test_build_flood_zones.py"]
+
+permissions:
+  contents: read
+
+# One shared queue for every workflow that rewrites the <slug>.json pack manifests,
+# so two of them never patch the same manifest at once. GitHub keeps one run going
+# and one waiting per group: a third run cancels the waiting one (re-run it by hand).
+# Branch tries publish nothing, so they stay out of the queue.
+concurrency:
+  group: ${{ github.event_name == 'push' && format('flood-zones-{0}', github.ref) || 'pack-manifests' }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      states: ${{ steps.pick.outputs.states }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - id: pick
+        env:
+          WANT: ${{ github.event_name == 'push' && 'delaware' || inputs.states }}
+        run: |
+          S=$(jq -c --arg w "$WANT" '($w | gsub(" "; "") | split(",")) as $s
+            | [.states[].slug | select(. as $x | $w == "all" or ($s | index($x)))]' states.json)
+          test "$(echo "$S" | jq length)" -gt 0 || { echo "No states matched '$WANT'"; exit 1; }
+          echo "states=$S" >> "$GITHUB_OUTPUT"
+
+  build:
+    permissions:
+      contents: write
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 2  # FEMA's server drops connections when asked faster
+      matrix:
+        state: ${{ fromJson(needs.plan.outputs.states) }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REGION: ${{ matrix.state }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq tippecanoe python3-shapely >/dev/null
+          /usr/bin/python3 scripts/test_build_flood_zones.py
+      - name: Build
+        run: |
+          set -o pipefail
+          mkdir -p work
+          {
+            /usr/bin/python3 scripts/build_flood_zones.py fetch --state "$REGION" --out work/zones.geojsonseq
+            /usr/bin/python3 scripts/build_flood_zones.py tiles --in work/zones.geojsonseq --out work/flood_zones.pmtiles
+          } 2>&1 | tee work.log
+          { echo "### $REGION"; echo '```'; grep -v '^Warning' work.log | tail -20; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Add it to the published map pack
+        if: github.event_name != 'push'
+        run: |
+          f=work/flood_zones.pmtiles; TAG="pack-$REGION"; ASSET="$REGION-flood-zones.pmtiles"
+          mkdir -p /tmp/m
+          if ! gh release download "$TAG" -p "$REGION.json" -D /tmp/m 2>/dev/null; then
+            echo "$REGION: no map pack published yet, skipped"; exit 0
+          fi
+          SIZE=$(stat -c %s "$f"); SHA=$(sha256sum "$f" | cut -d' ' -f1)
+          cp "$f" "/tmp/$ASSET"
+          gh release upload "$TAG" "/tmp/$ASSET" --clobber
+          # Then the manifest, so a phone never sees a checksum for a file that isn't there yet.
+          jq --arg p flood_zones.pmtiles --argjson s "$SIZE" --arg h "$SHA" --arg a "$ASSET" \
+            '.files = ([.files[] | select(.path != $p)] + [{path: $p, size: $s, sha256: $h, parts: [$a], unzip: false}])
+             | .bytes = (.files | map(.size) | add) | .flood_zones_built = (now | todate)' \
+            "/tmp/m/$REGION.json" > "/tmp/$REGION.json"
+          gh release upload "$TAG" "/tmp/$REGION.json" --clobber
+          echo "$REGION: $((SIZE >> 10)) KB published"
