@@ -33,7 +33,6 @@ import re
 import subprocess
 import sys
 import time
-import urllib.request
 import zipfile
 
 ITEM = "https://www.sciencebase.gov/catalog/file/get/6759abcfd34edfeb8710a004"
@@ -153,10 +152,8 @@ def fetch(state, work):
     url = f"{ITEM}?name={FILE.format(state)}"
     for i in range(5):
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "truck-alerts-maps"})
-            with urllib.request.urlopen(req, timeout=120) as r, open(path, "wb") as f:
-                while chunk := r.read(1 << 20):
-                    f.write(chunk)
+            # curl, because ScienceBase answers Python's own downloader with 404.
+            subprocess.run(["curl", "-sSfL", "--max-time", "1500", "-o", path, url], check=True)
             with zipfile.ZipFile(path) as z:  # a web page instead of the file fails here
                 names = [n for n in z.namelist() if ".gdb/" in n]
                 if not names:
