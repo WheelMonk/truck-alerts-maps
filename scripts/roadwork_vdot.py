@@ -391,5 +391,10 @@ def fetch_closures(feed, now, get, **kw):
         except (RuntimeError, ValueError) as e:
             tried.append(f"{label} token: {str(e)[:80]}")
             continue
+        if os.environ.get("ROADWORK_511_DEBUG"):
+            txt_ = data.decode("utf-8", "replace")
+            print(f"  raw head: {txt_[:1500]!r}", file=sys.stderr)
+            i = txt_.find("orci:event_id")
+            print(f"  raw near first event id: {txt_[max(0, i - 1200):i + 300]!r}", file=sys.stderr)
         return read_closures(doc, feed, now, **kw), round(time.time() - t0, 1)
     raise RuntimeError("; ".join(tried) + " - subscribe to the VDOT road closures dataset on SmarterRoads")
