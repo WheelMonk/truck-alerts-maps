@@ -309,9 +309,22 @@ def closure_points(f):
     return pts
 
 
+def shape(doc, depth=0):
+    if depth > 3:
+        return "..."
+    if isinstance(doc, dict):
+        ks = list(doc)
+        return "{" + ", ".join(f"{k!r}: {shape(doc[k], depth + 1)}" for k in ks[:4]) + (f", ... {len(ks)} keys" if len(ks) > 4 else "") + "}"
+    if isinstance(doc, list):
+        return f"[{len(doc)} x {shape(doc[0], depth + 1) if doc else ''}]"
+    return type(doc).__name__
+
+
 def read_closures(doc, feed, now, simplify, clean_text, iso_time, lookahead_days):
     rows = [flat(r) for r in records(doc)]
     if os.environ.get("ROADWORK_511_DEBUG"):
+        print(f"  layout: {shape(doc)[:1500]}", file=sys.stderr)
+        print(f"  distinct event ids: {len(set(str(r.get('orci:event_id')) for r in rows))}, record ids: {len(set(str(r.get('record_id')) for r in rows))}", file=sys.stderr)
         describe_closures(rows, feed["feedname"])
     out = []
     for f in rows:
