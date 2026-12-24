@@ -354,7 +354,13 @@ def describe_closures(rows, name):
     C = collections.Counter
     print(f"{name}: {len(rows)} closures", file=sys.stderr)
     if rows:
-        print(f"  fields: {sorted(rows[0])[:60]}", file=sys.stderr)
+        print(f"  fields: {sorted(set(k for r in rows[:50] for k in r))[:80]}", file=sys.stderr)
+        full = next((r for r in rows if len(r) > 5), rows[0])
+        print(f"  sample: {json.dumps(full, default=str)[:2500]}", file=sys.stderr)
+        for k in sorted(full):
+            vals = C(str(r.get(k))[:40] for r in rows)
+            if len(vals) <= 12:
+                print(f"  {k}: {vals.most_common(12)}", file=sys.stderr)
     for n in ("type_event", "status", "severity", "direction"):
         print(f"  {n}: {C(str(pick(r, n)) for r in rows).most_common(10)}", file=sys.stderr)
     for n in ("start_time", "end_time", "update_time"):
