@@ -21,6 +21,7 @@ name: Work zones
 #                    "511-new-york" (list in scripts/roadwork_511.py). One free key per state.
 #                    Virginia crashes/incidents: "vdot-incidents": the SmarterRoads link (or token)
 #                    for the VDOT incidents dataset; without it the "vdot" work zone token is tried.
+#                    Virginia road closures: "vdot-closures": that dataset's link or token.
 #   CARS_NE_LOGIN    Nebraska CARS hub sign-in, "username:password" (scripts/roadwork_cars.py).
 #
 # Pushing a claude/** branch that changes the script or this file runs a test build (no publishing).

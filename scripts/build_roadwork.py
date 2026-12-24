@@ -495,6 +495,11 @@ def fetch_vdot(feed, now):
                                lookahead_days=LOOKAHEAD_DAYS)
 
 
+def fetch_vdot_closures(feed, now):
+    return roadwork_vdot.fetch_closures(feed, now, get, simplify=simplify, clean_text=clean_text, iso_time=parse_time,
+                                        lookahead_days=LOOKAHEAD_DAYS)
+
+
 def gz(obj):
     return gzip.compress(json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode(), 9, mtime=0)
 
@@ -576,7 +581,7 @@ def main():
             events += evs
     else:
         feeds = json.load(open(a.feeds_file)) if a.feeds_file else load_registry(a.work)
-        feeds511, vdot_token = [], ""
+        feeds511, vdot_token = [], {}
         overrides = os.environ.get("WZDX_FEED_URLS", "").strip()
         if overrides:
             try:
@@ -598,7 +603,7 @@ def main():
         log(f"{len(feeds)} active feeds, {len(feeds511)} 511 sites, 12 Caltrans districts, {len(roadwork_arcgis.SOURCES)} state map services, {len(cars)} CARS hubs")
         with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
             futs = {pool.submit(fetch_feed, f, now): f for f in feeds}
-            fetchers = {"511": fetch_511, "caltrans": fetch_caltrans, "arcgis": fetch_arcgis, "cars": fetch_cars, "vdot": fetch_vdot}
+            fetchers = {"511": fetch_511, "caltrans": fetch_caltrans, "arcgis": fetch_arcgis, "cars": fetch_cars, "vdot": fetch_vdot, "vdotclosures": fetch_vdot_closures}
             futs.update({pool.submit(fetchers[f["kind"]], f, now): f for f in extra})
             for fut in concurrent.futures.as_completed(futs):
                 f = futs[fut]

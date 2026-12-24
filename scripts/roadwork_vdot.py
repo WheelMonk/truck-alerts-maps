@@ -12,6 +12,7 @@ Each token is tried in that order; the feed status says which one worked. Tokens
 """
 import collections
 import datetime as dt
+import json
 import os
 import re
 import sys
@@ -23,6 +24,8 @@ import roadwork_511
 
 URL = "https://data.511-atis-ttrip-prod.iteriscloud.com/smarterRoads/incidentFiltered/incidentFilteredTMDD/current/incidentFiltered_tmdd.xml"
 NAME = "vdot-incidents"
+CLOSURES_URL = "https://data.511-atis-ttrip-prod.iteriscloud.com/smarterRoads/other/vDOTRoadClosures/current/RoadClosures_current.json"
+CLOSURES = "vdot-closures"
 ORG = "Virginia DOT (SmarterRoads)"
 STALE_S = 24 * 3600  # an incident nobody has touched in a day is almost always over
 TYPES = {"accidentsandincidents": "incident", "obstruction": "incident", "disasters": "incident",
@@ -42,26 +45,31 @@ def token_of(value):
 
 
 def split_overrides(overrides):
-    """Take "vdot-incidents" out of the secret (so it isn't read as a WZDx feed)."""
-    rest = dict(overrides)
-    own = rest.pop(NAME, None)
-    if isinstance(own, dict):
-        own = own.get("url", "")
-    return token_of(own or ""), rest
+    """Take "vdot-incidents" and "vdot-closures" out of the secret (so they aren't read as WZDx feeds).
+    Returns ({name: token}, rest)."""
+    rest, own = dict(overrides), {}
+    for name in (NAME, CLOSURES):
+        v = rest.pop(name, None)
+        if isinstance(v, dict):
+            v = v.get("url", "")
+        if v:
+            own[name] = token_of(v)
+    return own, rest
 
 
-def feeds(own_token, wzdx_feeds):
-    tokens = []
-    if own_token:
-        tokens.append(("own", own_token))
+def feeds(own_tokens, wzdx_feeds):
+    """One feed per dataset that has a token of its own; the work zone token is tried as a fallback."""
+    if isinstance(own_tokens, str):
+        own_tokens = {NAME: own_tokens} if own_tokens else {}
     vdot = next((f for f in wzdx_feeds if f.get("feedname") == "vdot"), None)
-    if vdot:
-        t = token_of(vdot.get("url", ""))
-        if t and t != own_token:
-            tokens.append(("work zone", t))
-    if not tokens:
-        return []
-    return [{"feedname": NAME, "state": "virginia", "org": ORG, "kind": "vdot", "tokens": tokens}]
+    wz = token_of(vdot.get("url", "")) if vdot else ""
+    out = []
+    for name, kind in ((NAME, "vdot"), (CLOSURES, "vdotclosures")):
+        own = own_tokens.get(name, "")
+        tokens = ([("own", own)] if own else []) + ([("work zone", wz)] if wz and wz != own else [])
+        if tokens and (own or name == NAME):
+            out.append({"feedname": name, "state": "virginia", "org": ORG, "kind": kind, "tokens": tokens})
+    return out
 
 
 def local(tag):
@@ -160,6 +168,8 @@ def read_events(data, feed, now, simplify, clean_text, iso_time, lookahead_days)
             typ = first(atis, "typeEvent")
             t = next((TYPES[local(c.tag).lower()] for c in (typ if typ is not None else []) if local(c.tag).lower() in TYPES), "incident")
             what = " ".join(txt(c) for c in (typ if typ is not None else []))
+            if what.strip().lower() == "closed":
+                t = "closure"
             updated = when(first(head, "updateTime"), iso_time) if head is not None else 0
             s = when(first(atis, "startTime"), iso_time)
             e = when(first(atis, "endTime"), iso_time) or when(first(atis, "expectedEndTime"), iso_time)
@@ -230,3 +240,137 @@ def fetch(feed, now, get, **kw):
             print(f"{NAME}: read with the {label} token", file=sys.stderr)
         return evs, round(time.time() - t0, 1)
     raise RuntimeError("; ".join(tried) + " - subscribe to the VDOT incidents dataset on SmarterRoads")
+
+
+# --- road closures (JSON, "orci:" fields) -------------------------------------------------------
+
+def records(doc):
+    """The closure list, wherever it sits: a list, {"roadClosures": [...]}, or a dict keyed by id."""
+    if isinstance(doc, dict):
+        for k in ("roadClosures", "RoadClosures", "features", "data", "items", "records"):
+            if k in doc:
+                return records(doc[k])
+        vals = list(doc.values())
+        if vals and all(isinstance(v, dict) for v in vals):
+            if any(any(str(k).startswith("orci:") for k in v) for v in vals):
+                return [dict(v, record_id=k) for k, v in doc.items()]
+            for v in vals:  # one more level down
+                got = records(v)
+                if got:
+                    return got
+        return [doc] if any(str(k).startswith("orci:") for k in doc) else []
+    if isinstance(doc, list):
+        return [r.get("properties", r) if isinstance(r, dict) else r for r in doc if isinstance(r, dict)]
+    return []
+
+
+def flat(d, prefix=""):
+    out = {}
+    for k, v in (d.items() if isinstance(d, dict) else []):
+        key = f"{prefix}{k}"
+        if isinstance(v, dict):
+            out.update(flat(v, key + "_"))
+        else:
+            out[key] = v
+    return out
+
+
+def pick(f, *names):
+    """First field whose name ends with one of names (namespace prefixes vary: orci:, gml:)."""
+    for n in names:
+        for k, v in f.items():
+            if (k == n or k.endswith(":" + n) or k.endswith("_" + n)) and v not in (None, "", []):
+                return v
+    return None
+
+
+def pos(v):
+    """gml:pos "lat lon" text or [lat, lon] -> (lat, lon) in Virginia, else None."""
+    try:
+        a, b = (v.split() if isinstance(v, str) else v)[:2]
+        a, b = float(a), float(b)
+    except (TypeError, ValueError, AttributeError):
+        return None
+    for lat, lon in ((a, b), (b, a)):
+        if 35 < lat < 40 and -84 < lon < -75:
+            return lat, lon
+    return None
+
+
+def closure_points(f):
+    pts = []
+    for side in ("start", "end"):
+        p = next((pos(v) for k, v in f.items() if side in k.lower() and k.endswith("pos")), None)
+        if p and p not in pts:
+            pts.append(p)
+    if not pts:
+        p = next((pos(v) for k, v in f.items() if k.endswith("pos")), None)
+        pts = [p] if p else []
+    return pts
+
+
+def read_closures(doc, feed, now, simplify, clean_text, iso_time, lookahead_days):
+    rows = [flat(r) for r in records(doc)]
+    if os.environ.get("ROADWORK_511_DEBUG"):
+        describe_closures(rows, feed["feedname"])
+    out = []
+    for f in rows:
+        status = str(pick(f, "status") or "").lower()
+        if any(w in status for w in ("clear", "ended", "cancel", "inactive", "complete")):
+            continue
+        pts = closure_points(f)
+        g = simplify(pts) if pts else []
+        if not g:
+            continue
+        s = iso_time(pick(f, "start_time", "startTime", "start_date")) or 0
+        e = iso_time(pick(f, "end_time", "endTime", "end_date", "expected_end_time")) or 0
+        if e and e < now - 3600:
+            continue
+        if s and s > now + lookahead_days * 86400:
+            continue
+        text = clean_text(str(pick(f, "template_511_text", "five11Message", "description", "comments") or ""))
+        imp, lc, side = roadwork_511.impact({"LanesAffected": text})
+        if imp in ("unknown", "open"):
+            imp = "closed"  # it's the road closures list
+        kind = str(pick(f, "type_event") or "").lower()
+        rid = pick(f, "event_id", "record_id", "id") or len(out)
+        out.append({
+            "id": f"{feed['feedname']}:{rid}"[:80],
+            "t": "work-zone" if "work" in kind or "construction" in kind else "closure",
+            "imp": imp,
+            "rd": clean_text(str(pick(f, "route_name", "roadway_name", "road") or ""))[:80],
+            "dir": direction(str(pick(f, "direction", "travel_direction") or "")),
+            "lc": lc, "side": side, "v": 0, "s": s, "e": e, "wk": 0,
+            "from": clean_text(str(pick(f, "from_intersection") or ""))[:120],
+            "to": clean_text(str(pick(f, "to_intersection") or ""))[:120],
+            "x": (text or "Road closed")[:400],
+            "src": feed["org"],
+            "g": [[round(a, 5), round(b, 5)] for a, b in g],
+        })
+    return out
+
+
+def describe_closures(rows, name):
+    C = collections.Counter
+    print(f"{name}: {len(rows)} closures", file=sys.stderr)
+    if rows:
+        print(f"  fields: {sorted(rows[0])[:60]}", file=sys.stderr)
+    for n in ("type_event", "status", "severity", "direction"):
+        print(f"  {n}: {C(str(pick(r, n)) for r in rows).most_common(10)}", file=sys.stderr)
+    for n in ("start_time", "end_time", "update_time"):
+        print(f"  {n} sample: {next((pick(r, n) for r in rows if pick(r, n)), None)!r}", file=sys.stderr)
+    print(f"  messages: {[str(pick(r, 'template_511_text'))[:90] for r in rows[:5]]}", file=sys.stderr)
+
+
+def fetch_closures(feed, now, get, **kw):
+    t0 = time.time()
+    tried = []
+    for label, token in feed["tokens"]:
+        try:
+            data = get(CLOSURES_URL + "?" + urllib.parse.urlencode({"token": token}))
+            doc = json.loads(data)
+        except (RuntimeError, ValueError) as e:
+            tried.append(f"{label} token: {str(e)[:80]}")
+            continue
+        return read_closures(doc, feed, now, **kw), round(time.time() - t0, 1)
+    raise RuntimeError("; ".join(tried) + " - subscribe to the VDOT road closures dataset on SmarterRoads")

@@ -108,6 +108,7 @@ crashes) come from those states' public map services (no key; `scripts/roadwork_
 closures and road work come from its CARS hub (FEU-g XML; login in secret `CARS_NE_LOGIN` as `username:password`;
 `scripts/roadwork_cars.py`). Virginia's crashes and other incidents come from VDOT SmarterRoads' incident
 feed (TMDD XML; token in `WZDX_FEED_URLS` as `"vdot-incidents"`, else the `vdot` work zone token is tried;
+road closures from its road closures feed with `"vdot-closures"`;
 `scripts/roadwork_vdot.py`). Try it: `python3 scripts/build_roadwork.py --out /tmp/rw --geojson scripts/testdata/wzdx-sample.geojson --events511 utah=scripts/testdata/511-sample-v2.json`.
 
 `valhalla_tiles.tar` is the offline routing graph. When every state is built, the workflow builds one
