@@ -19,6 +19,8 @@ name: Work zones
 #                    State 511 sites (closures, crashes, road work): "511-<state>": "YOUR_KEY", e.g.
 #                    "511-utah", "511-nevada", "511-arizona", "511-alaska", "511-connecticut",
 #                    "511-new-york" (list in scripts/roadwork_511.py). One free key per state.
+#                    Virginia crashes/incidents: "vdot-incidents": the SmarterRoads link (or token)
+#                    for the VDOT incidents dataset; without it the "vdot" work zone token is tried.
 #   CARS_NE_LOGIN    Nebraska CARS hub sign-in, "username:password" (scripts/roadwork_cars.py).
 #
 # Pushing a claude/** branch that changes the script or this file runs a test build (no publishing).
@@ -36,6 +38,7 @@ on:
       - scripts/roadwork_caltrans.py
       - scripts/roadwork_arcgis.py
       - scripts/roadwork_cars.py
+      - scripts/roadwork_vdot.py
       - .github/workflows/roadwork.yml
 
 permissions:
@@ -81,7 +84,7 @@ jobs:
         run: |
           jq -r '.feeds[] | "\(.feed)\t\(.state)\t\(if .ok then "ok" else "FAILED" end)\t\(.events)\t\(.error // "")"' out/roadwork-index.json | column -t -s $'\t'
           jq -r '.states | to_entries | map(select(.value.events > 0)) | sort_by(-.value.events)[] | "\(.key)\t\(.value.events)\t\(.value.bytes)"' out/roadwork-index.json
-          for s in nebraska california louisiana maryland maine texas; do
+          for s in virginia nebraska california louisiana maryland maine texas; do
             zcat "out/roadwork-$s.json.gz" | python3 -c '
           import json, sys, collections
           d = json.load(sys.stdin)["events"]

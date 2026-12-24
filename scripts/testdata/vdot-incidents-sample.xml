@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<tmdd:fullEventUpdate xmlns:tmdd="http://www.tmdd.org/3/messages">
+ <incidentDescription>
+  <header><senderIncidentID>1001</senderIncidentID></header>
+  <impactReport><atisReport>
+   <head><id>VA-1001</id><updateTime>2026-12-24T03:00:00-05:00</updateTime></head>
+   <location><pointLocation><pointName>I-95 at Exit 104</pointName>
+     <linearReferencePoint><travelDirection>northbound</travelDirection></linearReferencePoint>
+     <geoLocationPoint><latitude>37904000</latitude><longitude>-77456000</longitude></geoLocationPoint></pointLocation>
+     <routeLocation><locationName>I-95</locationName></routeLocation></location>
+   <typeEvent><accidentsAndIncidents>crash</accidentsAndIncidents></typeEvent>
+   <status>active</status><startTime>2026-12-24T02:40:00-05:00</startTime>
+   <localEventInformation><five11Message>Crash on I-95 north at mile marker 104. Left lane closed.</five11Message></localEventInformation>
+  </atisReport></impactReport>
+ </incidentDescription>
+ <incidentDescription>
+  <header><senderIncidentID>1002</senderIncidentID></header>
+  <impactReport><atisReport>
+   <head><id>VA-1002</id><updateTime>2026-12-20T03:00:00-05:00</updateTime></head>
+   <location><pointLocation><geoLocationPoint><latitude>38000000</latitude><longitude>-78000000</longitude></geoLocationPoint></pointLocation></location>
+   <typeEvent><accidentsAndIncidents>disabled vehicle</accidentsAndIncidents></typeEvent>
+   <status>active</status>
+  </atisReport></impactReport>
+ </incidentDescription>
+ <incidentDescription>
+  <header><senderIncidentID>1003</senderIncidentID></header>
+  <impactReport><atisReport>
+   <head><id>VA-1003</id><updateTime><date>20261224</date><time>031000</time><offset>-0500</offset></updateTime></head>
+   <location><pointLocation><linearReferencePoint><travelDirection>SB</travelDirection></linearReferencePoint>
+     <geoLocationPoint><latitude>37.5</latitude><longitude>-77.4</longitude></geoLocationPoint></pointLocation>
+     <routeLocation><locationName>I-64</locationName></routeLocation></location>
+   <typeEvent><accidentsAndIncidents>vehicle fire</accidentsAndIncidents></typeEvent>
+   <localEventInformation><five11Message>Vehicle fire on I-64 south. All lanes closed.</five11Message></localEventInformation>
+  </atisReport></impactReport>
+ </incidentDescription>
+</tmdd:fullEventUpdate>
