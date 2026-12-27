@@ -1,0 +1,117 @@
+name: Sky view
+
+# Adds sky_view.bin (how much of the sky trees and hills block over each road) to each published state map pack,
+# without rebuilding the maps. The app uses it to forecast where a Starlink dish on the roof will work on a planned
+# route. Sources: tree heights from Meta and the World Resources Institute (CHMv2, AWS Open Data, CC BY 4.0), the state's
+# own elevation.zip, and OpenStreetMap roads; see scripts/build_sky_view.py. No key needed.
+# Trees and roads change slowly, so this runs only when started by hand, about once a year
+# (Actions -> Sky view -> Run workflow, with "all" or a list like "virginia,maryland"); map builds keep the file.
+#
+# Pushing a branch that changes this file or the script runs a test build of two states (no publishing).
+
+on:
+  workflow_dispatch:
+    inputs:
+      states:
+        description: "States: all, or slugs separated by commas"
+        default: all
+  push:
+    branches: ["claude/**"]
+    paths:
+      - .github/workflows/sky-view.yml
+      - scripts/build_sky_view.py
+      - scripts/test_build_sky_view.py
+
+permissions:
+  contents: read
+
+# One shared queue for every workflow that rewrites the <slug>.json pack manifests,
+# so two of them never patch the same manifest at once. GitHub keeps one run going
+# and one waiting per group: a third run cancels the waiting one (re-run it by hand).
+# Test builds publish nothing, so they stay out of that queue.
+concurrency:
+  group: ${{ github.event_name == 'push' && 'sky-view-test' || 'pack-manifests' }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - id: pick
+        env:
+          WANT: ${{ github.event_name == 'push' && 'virginia,utah' || inputs.states || 'all' }}
+        run: |
+          if [ "$WANT" = all ]; then
+            M=$(jq -c '[.states[] | {slug, geofabrik}]' states.json)
+          else
+            M=$(jq -c --arg w "$WANT" '($w | gsub(" "; "") | split(",")) as $s | [.states[] | select(.slug as $x | $s | index($x)) | {slug, geofabrik}]' states.json)
+          fi
+          test "$(echo "$M" | jq length)" -gt 0 || { echo "No states matched '$WANT'"; exit 1; }
+          echo "matrix={\"state\":$M}" >> "$GITHUB_OUTPUT"
+
+  build:
+    permissions:
+      contents: write
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 4 # Geofabrik refuses downloads when many jobs ask at once
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REGION: ${{ matrix.state.slug }}
+      GEOFABRIK: ${{ matrix.state.geofabrik }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Build the sky view file
+        run: |
+          set -o pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool >/dev/null
+          python3 -m venv /tmp/venv && /tmp/venv/bin/pip install -q numpy==2.3.5 rasterio==1.5.2
+          /tmp/venv/bin/python scripts/test_build_sky_view.py
+          mkdir -p work
+          gh release download "pack-$REGION" -p "$REGION-elevation.zip" -O work/elevation.zip
+          # Geofabrik sometimes refuses or drops connections when many jobs download at once: keep trying.
+          for try in 1 2 3; do
+            curl -sfL --retry 8 --retry-delay 60 --retry-all-errors "https://download.geofabrik.de/$GEOFABRIK-latest.osm.pbf" -o work/region.osm.pbf && break
+            echo "Download failed (try $try); waiting"; sleep 120
+          done
+          test -s work/region.osm.pbf
+          osmium tags-filter work/region.osm.pbf \
+            w/highway=motorway,trunk,primary,secondary,tertiary,motorway_link,trunk_link,primary_link,secondary_link,tertiary_link,unclassified,residential,living_street,track \
+            -o work/roads.osm.pbf --overwrite
+          rm work/region.osm.pbf
+          osmium export work/roads.osm.pbf -f geojsonseq --geometry-types=linestring -o work/roads.geojsonseq --overwrite
+          /tmp/venv/bin/python scripts/build_sky_view.py --roads work/roads.geojsonseq --elevation work/elevation.zip \
+            --out work/sky_view.bin | tee work/log.txt
+          { echo "### $REGION"; echo '```'; cat work/log.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: github.event_name == 'push'
+        with:
+          name: sky-view-${{ matrix.state.slug }}
+          path: work/sky_view.bin
+          retention-days: 2
+
+      - name: Add it to the published map pack
+        if: github.event_name != 'push'
+        run: |
+          f=work/sky_view.bin; TAG="pack-$REGION"; ASSET="$REGION-sky-view.bin"
+          mkdir -p /tmp/m
+          gh release download "$TAG" -p "$REGION.json" -D /tmp/m
+          SIZE=$(stat -c %s "$f"); SHA=$(sha256sum "$f" | cut -d' ' -f1)
+          cp "$f" "/tmp/$ASSET"
+          gh release upload "$TAG" "/tmp/$ASSET" --clobber
+          # Then the manifest, so a phone never sees a checksum for a file that isn't there yet.
+          jq --arg p sky_view.bin --argjson s "$SIZE" --arg h "$SHA" --arg a "$ASSET" \
+            '.files = ([.files[] | select(.path != $p)] + [{path: $p, size: $s, sha256: $h, parts: [$a], unzip: false}])
+             | .bytes = (.files | map(.size) | add)' \
+            "/tmp/m/$REGION.json" > "/tmp/$REGION.json"
+          gh release upload "$TAG" "/tmp/$REGION.json" --clobber
+          echo "$REGION: sky view published ($SIZE bytes)"

@@ -85,6 +85,14 @@ water goes in a big flood, not whether a road is under water now, and FEMA hasn'
 `scripts/build_flood_zones.py` in the **Flood zones** workflow (Actions → Flood zones → Run workflow), started by hand once or
 twice a year; map builds keep the file. Test: `python3 scripts/test_build_flood_zones.py`.
 
+`sky_view.bin` says how much of the sky trees and hills block over each road, on a grid of about 100 m squares, for the app's
+forecast of where a Starlink dish on the roof will work along a route. A dish lying flat needs the sky above about 35 degrees over
+the horizon (Starlink's 110 degree field of view for the Standard and Mini). `scripts/build_sky_view.py` looks out from a point every
+40 m of road in 16 directions, over tree heights every ~10 m from Meta and the World Resources Institute
+([CHMv2](https://registry.opendata.aws/dataforgood-fb-forestsv2/)) and the pack's own ground heights. Buildings and overpasses aren't
+in it. Built by the **Sky view** workflow (Actions → Sky view → Run workflow), started by hand about once a year; map builds keep the
+file. No key needed. Test: `python3 scripts/test_build_sky_view.py`.
+
 `business_hours.sqlite` holds the opening hours of named places (gas stations, restaurants, stores, banks and so on) with
 each place's time zone. Hours come from OpenStreetMap's `opening_hours` tags and from [All The Places](https://www.alltheplaces.xyz),
 which reads the chains' own store pages about weekly. The newest hours win. When nothing says which are newer, a place counts
@@ -133,6 +141,7 @@ Elevation: Terrain Tiles on AWS Open Data (Mapzen), from SRTM and USGS 3DEP (pub
 Radio frequencies: FCC Universal Licensing System (public domain, US government work); licensees' own filings.
 Business hours: © OpenStreetMap contributors (ODbL) and All The Places (CC0).
 Public land: USGS Gap Analysis Project, PAD-US 4.1 (public domain); approximate boundaries, not a legal document.
+Tree heights: CHMv2 canopy height map, Meta and World Resources Institute (2026), licensed under CC BY 4.0; source imagery © 2016 Vantor. Turned into blocked-sky shares per road.
 Flood zones: FEMA National Flood Hazard Layer (US government work); not an official flood determination.
 Public land roads and trails: U.S. Fish and Wildlife Service MAPLand Act layers (US government work; not a legal document, posted signs come first).
 5G sites: OpenCelliD (opencellid.org), licensed under CC BY-SA 4.0.
