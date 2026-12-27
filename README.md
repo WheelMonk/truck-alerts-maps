@@ -24,13 +24,16 @@ ever seen in the state, with the dates it was first and last seen, and keep came
 OpenStreetMap, so the app can switch to them if the live list is ever lost (Settings → Preferences → License plate
 cameras). If a state's live count suddenly drops by more than 30%, the workflow keeps the old list in the map pack.
 
-`cell_coverage.bin` says where AT&T, Verizon, T-Mobile and UScellular phones get a signal in a moving
+`cell_coverage.bin` says where AT&T, Verizon and T-Mobile phones get a signal in a moving
 vehicle, on a grid of about 200 m squares over the state, from the FCC National Broadband Map (each
 carrier's own 4G LTE and 5G coverage filings, H3 hexagons; `scripts/build_coverage.py`). The app uses it to
 warn about dead zones on a planned route. It's built by the **Cell coverage** workflow (monthly, and
 Actions → Cell coverage → Run workflow), which needs a free FCC API sign-in saved as the repository
 secrets `FCC_USERNAME` and `FCC_API_TOKEN` (made at https://broadbandmap.fcc.gov, Manage API Access).
 Try it without the FCC: see the local test usage at the top of the script.
+UScellular was bought by T-Mobile in 2025 and no longer files; the app uses T-Mobile's coverage for it. T-Mobile has no
+network of its own in Alaska, so there its coverage is GCI's, which its phones roam on. The workflow's dry run option
+builds the files without publishing them.
 
 `5g_sites.json` lists 5G cell sites for the app's mmWave tower alerts, built by `scripts/build_cell_sites.py`
 from [OpenCelliD](https://opencellid.org) (crowd-sourced cell positions). No public list says which towers carry

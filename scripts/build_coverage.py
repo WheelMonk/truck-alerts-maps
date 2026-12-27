@@ -13,6 +13,14 @@ secrets FCC_USERNAME and FCC_API_TOKEN.
 What the app gets per state: a grid over the state (about 200 m squares) where each square says,
 for each carrier, 2 = good in a vehicle, 1 = outdoor only (weak in a vehicle), 0 = none reported.
 Squares outside the state are marked "no data" (255) so the app asks the neighbouring state's file.
+The Geofabrik outline reaches a little past the state line, where the FCC's file for this state has
+nothing; with --census, squares there that lie on another state's land are "no data" too, not "none".
+
+UScellular was bought by T-Mobile in August 2025 and no longer files, so its codes are always 0 now.
+Its place stays in the file for older app versions; the app sends UScellular plans to T-Mobile.
+
+Where a carrier has no network of its own but its phones roam on a local one (ROAMING below), the local
+carrier's coverage is stored as the carrier's, and the file ends with a note saying so.
 
 File format (gzip of big-endian data, read by the app's CoverageGrid.read):
     b"CELLCOV1"
@@ -21,10 +29,14 @@ File format (gzip of big-endian data, read by the app's CoverageGrid.read):
     as-of date (same UTF form)
     for each row, south to north: i32 run count, then runs of (i32 first column, u8 value)
     value: carrier k's code in bits 2k..2k+1 (0 none, 1 outdoor only, 2 in vehicle); 255 = not in this state
+    only when some carrier roams here: u8 count, then pairs of (carrier id, name of the network it roams on)
+    (older app versions stop reading before this)
+A state that crosses the 180 degree line (Alaska) has a west edge below -180; the app takes 360 off
+longitudes east of the grid.
 
 Usage:
     build_coverage.py list --out listing.json            (needs FCC_USERNAME, FCC_API_TOKEN)
-    build_coverage.py state --listing listing.json --state virginia --poly virginia.poly --out virginia.bin
+    build_coverage.py state --listing listing.json --state virginia --poly virginia.poly --census census-states.zip --out virginia.bin
     build_coverage.py state --hexes att=a.csv,verizon=v.csv --as-of 2025-06-30 --state test --poly t.poly --out t.bin
                                                           (local test: hexagon files instead of the FCC)
 Needs: pip install h3 numpy
@@ -56,6 +68,11 @@ CARRIERS = [
     ("tmobile", ["t-mobile", "tmobile"]),
     ("uscellular", ["united states cellular", "uscellular", "us cellular"]),
 ]
+# Carriers without a network of their own in a state, whose phones use a local carrier's there:
+# state FIPS -> carrier id -> (local network's name, how the FCC's provider_name spells it).
+ROAMING = {
+    "02": {"tmobile": ("GCI", ["gci", "general communication"])},
+}
 OUTSIDE = 255
 # Grid squares: about 220 m north-south; east-west widened by latitude so squares stay square.
 LAT_STEP = 0.002
@@ -95,12 +112,25 @@ def api_get(path, binary=False, tries=6):
             time.sleep(30 * (i + 1))
 
 
-def carrier_of(provider_name):
+def roaming_carrier(provider_name, fips):
+    """The carrier whose phones roam on this local provider in this state, or None."""
+    n = (provider_name or "").lower()
+    for cid, (_, names) in ROAMING.get(fips, {}).items():
+        if any(k in n for k in names):
+            return cid
+    return None
+
+
+def carrier_of(provider_name, fips=None):
     n = (provider_name or "").lower()
     for cid, names in CARRIERS:
         if any(k in n for k in names):
             return cid
-    return None
+    return roaming_carrier(provider_name, fips)
+
+
+def fips_of(row):
+    return str(row.get("state_fips") or "").zfill(2)
 
 
 def wanted(row):
@@ -110,7 +140,7 @@ def wanted(row):
     tier = str(row.get("speed_tier") or "")
     is4g = tech == "400" or "4g" in desc or "lte" in desc
     is5g = tech == "500" or "5g" in desc
-    return (is4g or (is5g and tier in ("", "7/1"))) and carrier_of(row.get("provider_name"))
+    return (is4g or (is5g and tier in ("", "7/1"))) and carrier_of(row.get("provider_name"), fips_of(row))
 
 
 def list_files(out):
@@ -123,6 +153,9 @@ def list_files(out):
         print(f"{as_of}: {len(rows)} mobile hexagon files, {len(keep)} for our carriers")
         if keep:
             print("example:", json.dumps(keep[0]))
+            for fips in ROAMING:
+                names = sorted({str(r.get("provider_name")) for r in rows if fips_of(r) == fips})
+                print(f"providers in state {fips}: {'; '.join(names)}")
             json.dump({"as_of": as_of, "files": keep}, open(out, "w"), indent=1)
             return
     sys.exit("No mobile hexagon coverage files found for any date")
@@ -223,6 +256,15 @@ def read_poly(path):
     return rings
 
 
+def unwrap(rings):
+    """Moves the part of a state past the 180 degree line (Alaska's outer islands) next to the rest, at
+    longitudes below -180, so its grid doesn't stretch around the globe."""
+    lons = [p[0] for r in rings for p in r]
+    if max(lons) - min(lons) <= 180:
+        return rings
+    return [[(lon - 360 if lon > 0 else lon, lat) for lon, lat in r] for r in rings]
+
+
 def edges(rings):
     x1, y1, x2, y2 = [], [], [], []
     for r in rings:
@@ -243,8 +285,10 @@ def inside_spans(e, y):
 
 # ---------------------------------------------------------------- grid
 
-def build_grid(rings, codes):
-    """codes: h3 cell -> combined byte. Returns (header tuple, rows of runs)."""
+def build_grid(rings, codes, others=()):
+    """codes: h3 cell -> combined byte. others: rings of the other states' land.
+    Returns (header tuple, rows of runs, squares with service)."""
+    rings = unwrap(rings)
     lons = [p[0] for r in rings for p in r]
     lats = [p[1] for r in rings for p in r]
     west, east, south, north = min(lons), max(lons), min(lats), max(lats)
@@ -256,18 +300,31 @@ def build_grid(rings, codes):
     rows = int(math.ceil((north - south) / lat_step))
     cols = int(math.ceil((east - west) / lon_step))
     e = edges(rings)
+    eo = edges([r for r in others if min(p[0] for p in r) < east and max(p[0] for p in r) > west
+                and min(p[1] for p in r) < north and max(p[1] for p in r) > south])
+
+    def columns(spans):
+        for a, b in spans:
+            yield (max(0, int(math.ceil((a - west) / lon_step - 0.5))),
+                   min(cols - 1, int(math.floor((b - west) / lon_step - 0.5))))
+
     out = []
+    blanked = 0
     covered = 0
     for r in range(rows):
         lat = south + (r + 0.5) * lat_step
         line = bytearray([OUTSIDE]) * cols
-        for a, b in inside_spans(e, lat):
-            c0 = max(0, int(math.ceil((a - west) / lon_step - 0.5)))
-            c1 = min(cols - 1, int(math.floor((b - west) / lon_step - 0.5)))
+        for c0, c1 in columns(inside_spans(e, lat)):
             for c in range(c0, c1 + 1):
                 v = codes.get(h3.latlng_to_cell(lat, west + (c + 0.5) * lon_step, 9), 0)
                 line[c] = v
                 covered += v != 0
+        # Nothing reported on a neighbour's land: that's for the neighbour's file to say.
+        for c0, c1 in columns(inside_spans(eo, lat)):
+            for c in range(c0, c1 + 1):
+                if line[c] == 0:
+                    line[c] = OUTSIDE
+                    blanked += 1
         runs = []
         prev = None
         for c, v in enumerate(line):
@@ -275,10 +332,12 @@ def build_grid(rings, codes):
                 runs.append((c, v))
                 prev = v
         out.append(runs)
+    if others:
+        print(f"  {blanked} squares on neighbouring states' land marked no data")
     return (south, west, lat_step, lon_step, rows, cols), out, covered
 
 
-def write_bin(path, header, rows, carrier_ids, as_of):
+def write_bin(path, header, rows, carrier_ids, as_of, roaming=()):
     def utf(s):
         b = s.encode()
         return struct.pack(">H", len(b)) + b
@@ -293,6 +352,11 @@ def write_bin(path, header, rows, carrier_ids, as_of):
         buf.write(struct.pack(">i", len(runs)))
         for c, v in runs:
             buf.write(struct.pack(">iB", c, v))
+    if roaming:
+        buf.write(struct.pack(">B", len(roaming)))
+        for cid, network in roaming:
+            buf.write(utf(cid))
+            buf.write(utf(network))
     with open(path, "wb") as f:
         f.write(gzip.compress(buf.getvalue(), 9, mtime=0))
 
@@ -308,8 +372,20 @@ def combine(per_carrier):
     return codes
 
 
+def other_states_land(census_zip, state):
+    """Outlines of every state but this one, from the Census cartographic boundary shapefile."""
+    from build_cell_sites import read_dbf, read_shp_polygons
+    z = zipfile.ZipFile(census_zip)
+    names = [r.get("NAME", "").lower().replace(" ", "-") for r in read_dbf(z.read(next(n for n in z.namelist() if n.endswith(".dbf"))))]
+    if state not in names:
+        sys.exit(f"{state} isn't in {census_zip}")
+    shapes = read_shp_polygons(z.read(next(n for n in z.namelist() if n.endswith(".shp"))))
+    return [ring for name, rings in zip(names, shapes) if name != state for ring in rings]
+
+
 def build_state(args):
     per_carrier = {}
+    roaming = {}
     as_of = args.as_of
     if args.hexes:
         for part in args.hexes.split(","):
@@ -321,11 +397,13 @@ def build_state(args):
         listing = json.load(open(args.listing))
         as_of = listing["as_of"]
         fips = STATE_FIPS[args.state]
-        files = [f for f in listing["files"] if str(f.get("state_fips", "")).zfill(2) == fips]
+        files = [f for f in listing["files"] if fips_of(f) == fips]
         if not files:
             print(f"{args.state}: no FCC mobile files")
         for f in files:
-            cid = carrier_of(f.get("provider_name"))
+            cid = carrier_of(f.get("provider_name"), fips)
+            if roaming_carrier(f.get("provider_name"), fips) == cid:
+                roaming[cid] = ROAMING[fips][cid][0]
             t = time.time()
             blob = api_get(f"/downloads/downloadFile/availability/{f['file_id']}", binary=True)
             cells = per_carrier.setdefault(cid, {})
@@ -341,9 +419,12 @@ def build_state(args):
         inv = sum(1 for v in cells.values() if v)
         print(f"  {cid}: {len(cells)} hexagons, {inv} in-vehicle")
     t = time.time()
-    header, rows, covered = build_grid(read_poly(args.poly), combine(per_carrier))
-    write_bin(args.out, header, rows, [cid for cid, _ in CARRIERS], as_of or "")
-    print(f"{args.state}: grid {header[4]} x {header[5]}, {covered} squares with service, "
+    others = other_states_land(args.census, args.state) if args.census else ()
+    header, rows, covered = build_grid(read_poly(args.poly), combine(per_carrier), others)
+    write_bin(args.out, header, rows, [cid for cid, _ in CARRIERS], as_of or "", sorted(roaming.items()))
+    for cid, network in roaming.items():
+        print(f"  {cid}: roams on {network}")
+    print(f"{args.state}: grid {header[4]} x {header[5]}, squares {header[2] * 111.2:.2f} km, {covered} squares with service, "
           f"{os.path.getsize(args.out) / 1e6:.2f} MB ({time.time() - t:.0f} s)")
 
 
@@ -361,6 +442,7 @@ def main():
     b.add_argument("--poly", required=True)
     b.add_argument("--out", required=True)
     b.add_argument("--listing")
+    b.add_argument("--census", help="Census cb_<year>_us_state_500k.zip, to leave neighbouring states' land to their own files")
     b.add_argument("--hexes", help="local test: carrier=file.csv,... with h3_res9_id and environmnt columns")
     b.add_argument("--as-of", default="")
     args = ap.parse_args()
