@@ -1,10 +1,15 @@
 name: Crash hotspots
 
-# Refreshes only the crash hotspot file (crash_hotspots.json) in each published state map pack,
-# without rebuilding the maps. Runs once a year on its own; run it by hand any time from the
-# Actions tab (Crash hotspots -> Run workflow, "all" or a list like "virginia,maryland").
-# A full map pack build (map-packs.yml) also builds this file, so both stay in step.
-# Sources: NHTSA FARS (fatal crashes, every state) and VDOT crash data (all crashes, Virginia).
+# Rates the country's roads by fatal crashes per mile driven (NHTSA FARS crashes, FHWA HPMS traffic) and puts
+# the ones at least twice as dangerous as the national average in each published state map pack, as
+# crash_hotspots.json, without rebuilding the maps. Runs once a year on its own; run it by hand any time from the
+# Actions tab (Crash hotspots -> Run workflow, "all" or a list like "virginia,maryland"). All states take an hour
+# or two, mostly downloading traffic counts. A state whose data can't be fetched keeps its published file.
+# The figures behind each listed road are in the run's "crash-hotspots-report" file; phones get only names and lines.
+#
+# Once a year FHWA publishes new traffic counts under a new address: see HPMS_YEAR in scripts/build_hotspots.py.
+#
+# Pushing a claude/** branch that changes the script or this file runs a test build of two small states (no publishing).
 
 on:
   workflow_dispatch:
@@ -13,7 +18,13 @@ on:
         description: "States to refresh: all, or slugs separated by commas"
         default: all
   schedule:
-    - cron: "0 6 1 2 *" # 1 February: the year before is complete in VDOT's data by then
+    - cron: "0 6 1 2 *"
+  push:
+    branches: ["claude/**"]
+    paths:
+      - scripts/build_hotspots.py
+      - scripts/test_build_hotspots.py
+      - .github/workflows/crash-hotspots.yml
 
 permissions:
   contents: read
@@ -22,7 +33,7 @@ permissions:
 # so two of them never patch the same manifest at once. GitHub keeps one run going
 # and one waiting per group: a third run cancels the waiting one (re-run it by hand).
 concurrency:
-  group: pack-manifests
+  group: ${{ github.event_name == 'push' && 'crash-hotspots-test' || 'pack-manifests' }}
   cancel-in-progress: false
 
 jobs:
@@ -30,7 +41,7 @@ jobs:
     permissions:
       contents: write
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 350
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -38,10 +49,21 @@ jobs:
 
       - name: Build crash hotspots
         env:
-          WANT: ${{ inputs.states || 'all' }}
-        run: python3 scripts/build_hotspots.py --states "$WANT" --out hotspots --work work
+          WANT: ${{ github.event_name == 'push' && 'delaware,rhode-island' || inputs.states || 'all' }}
+        run: |
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install --quiet numpy==2.3.5 shapely==2.2.0
+          /tmp/venv/bin/python scripts/test_build_hotspots.py
+          /tmp/venv/bin/python scripts/build_hotspots.py --states "$WANT" --out hotspots --work work --report report.csv
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: crash-hotspots-report
+          path: report.csv
+          retention-days: 30
 
       - name: Add them to the published map packs
+        if: github.ref == 'refs/heads/main'
         run: |
           for f in hotspots/*.json; do
             REGION=$(basename "$f" .json); TAG="pack-$REGION"; ASSET="$REGION-crash-hotspots.json"
@@ -61,5 +83,5 @@ jobs:
                | .bytes = (.files | map(.size) | add) | .hotspots_built = (now | todate)' \
               "/tmp/m/$REGION.json" > "/tmp/$REGION.json"
             gh release upload "$TAG" "/tmp/$REGION.json" --clobber
-            echo "$REGION: $(jq '.hotspots | length' "$f") hotspots published"
+            echo "$REGION: $(jq '.roads | length' "$f") road stretches published"
           done

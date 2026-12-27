@@ -7,11 +7,12 @@ tagged `pack-<state>` holding `<state>.json` (manifest) plus the map, routing, s
 `search.sqlite` is the offline destination search (towns, places, addresses, streets), built by
 `scripts/build_search.py`. Try it on the sample: `python3 scripts/build_search.py scripts/testdata/sample.geojsonseq /tmp/s.sqlite`.
 
-`crash_hotspots.json` lists places with many crashes in the last 5 years, built by
-`scripts/build_hotspots.py` from NHTSA's Fatality Analysis Reporting System (fatal crashes, every state)
-and, for Virginia, VDOT's crash data (all crashes). It's refreshed on its own once a year by the
-**Crash hotspots** workflow (Actions → Crash hotspots → Run workflow), without rebuilding the maps.
-Hotspots hold counts only, never individual crash records.
+`crash_hotspots.json` lists the roads that are at least twice as dangerous as the national average, in stretches of
+about 10 miles (longer on quiet roads): fatal crashes of the last 5 years (NHTSA's Fatality Analysis Reporting System) per mile driven
+(traffic counts from FHWA's Highway Performance Monitoring System), on everything from interstates to minor collectors.
+Stretches with few crashes are pulled toward the average, so one crash on a quiet road doesn't list it. Built by
+`scripts/build_hotspots.py`, once a year, by the **Crash hotspots** workflow (Actions → Crash hotspots → Run workflow),
+without rebuilding the maps. The file has road names and lines only, no counts or rates.
 
 `alpr_cameras.json` lists automated license plate reader (ALPR) cameras: OpenStreetMap nodes tagged
 `surveillance:type=ALPR`, the cameras [DeFlock](https://deflock.me) maps. Built by `scripts/build_cameras.py`
