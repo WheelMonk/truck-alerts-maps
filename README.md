@@ -18,7 +18,8 @@ without rebuilding the maps. The file has road names and lines only, no counts o
 `surveillance:type=ALPR`, the cameras [DeFlock](https://deflock.me) maps. Built by `scripts/build_cameras.py`
 from each state's extract during a map build, and refreshed every week (from fresh state extracts) by the
 **ALPR cameras** workflow (Actions → ALPR cameras → Run workflow), without rebuilding the maps.
-Each camera keeps its position, the way it faces, operator and maker.
+Each camera keeps its position, the way it faces, operator and maker. A second list in the file, `surveillance`, has the
+ordinary outdoor cameras (`man_made=surveillance`), which the app only marks on the route card's height chart.
 
 **Backup:** the same workflow keeps `<state>-alpr-backup.json` files in the `alpr-backup` release. They hold every camera
 ever seen in the state, with the dates it was first and last seen, and keep cameras even after they disappear from
