@@ -1,31 +1,37 @@
 #!/usr/bin/env python3
-"""Builds crash_hotspots.json, the list of crash hotspots in each state map pack.
+"""Builds crash_hotspots.json: the roads in each state that are at least twice as dangerous as the
+national average, for the app's crash hotspot alerts.
 
-Sources (both free and public):
-  * NHTSA FARS: every fatal crash in the US, with its location. Used for every state.
+Sources (both free and public domain):
+  * NHTSA FARS: every fatal crash in the US, with its location.
     https://static.nhtsa.gov/nhtsa/downloads/FARS/<year>/National/FARS<year>NationalCSV.zip
-  * VDOT crash data (Virginia Roads "Full_Crash" ArcGIS layer): every police-reported crash in
-    Virginia, all severities. Used for Virginia instead of FARS (it already holds the fatal ones).
-    If VDOT can't be reached, Virginia falls back to FARS.
+  * FHWA HPMS ("HPMS Spatial All Sections"): the country's roads with their daily traffic.
+    https://data.transportation.gov/d/42um-tgh5
 
-How a hotspot is picked (kept simple on purpose; no traffic counts yet):
-  1. Crashes from the last 5 years are dropped into a grid of ~330 m squares.
-  2. Each square is scored with its 8 neighbours (so a ~1 km area), fatal and serious-injury
-     crashes counting 3, others 1. The best area is taken first, its squares are used up, and so on.
-  3. An area is a hotspot if it holds at least 5 crashes (3 when a state only has fatal crashes,
-     since those are rare). Where all severities are known, only the top 5% of areas are kept.
-Each hotspot lists its centre, radius, crash counts (fatal, serious, wet road, snow or ice,
-dark) and the road most of its crashes were on, so the app can say something useful.
+How a road is rated:
+  1. Roads (interstates down to minor collectors; local streets have no real traffic counts) are cut
+     into stretches of about 10 miles: a numbered route by county, any other road by its own route id.
+     Quiet roads get longer ones, up to a whole county, so there's enough driving to judge them by.
+  2. Each fatal crash of the last 5 years goes to the road it happened on: the nearest one, preferring
+     the route number, then the road class, on the crash record.
+  3. A stretch's expected crashes are its miles driven times the national rate, which is worked out from
+     the same two sources and the same road classes.
+  4. The stretch is listed when (crashes + PRIOR) / (expected + PRIOR) is at least 2, with at least
+     MIN_CRASHES. PRIOR pulls stretches with little evidence toward the average, so one or two crashes
+     on a quiet road never make it "dangerous".
+The file holds the road's name and line only, no counts or rates: the app doesn't show any.
 
 Usage:
-  build_hotspots.py --states virginia,maryland --out out/  [--work work/] [--states-file states.json]
+  build_hotspots.py --states virginia,maryland --out out/  [--work work/] [--report report.csv]
   build_hotspots.py --states all --out out/
-  build_hotspots.py --fars-csv accident.csv ...   (local test: use these instead of downloading)
-Writes out/<slug>.json for each state. Python standard library only.
+  build_hotspots.py --national-miles          (new HPMS year: recomputes NATIONAL_DAILY_MILES)
+Writes out/<slug>.json for each state. Needs numpy and shapely.
 """
 import argparse
 import collections
+import concurrent.futures
 import csv
+import gzip
 import io
 import json
 import math
@@ -39,69 +45,76 @@ import urllib.request
 import zipfile
 
 YEARS = 5
-CELL_DEG = 0.003            # grid square height in degrees of latitude (~330 m)
-MIN_CRASHES_ALL = 5         # where all severities are known
-MIN_CRASHES_FATAL_ONLY = 3  # where only fatal crashes are known (FARS)
-TOP_FRACTION = 0.05
-MAX_HOTSPOTS = 2000         # keeps a state's file small (~200 KB)
+FLAG_X = 2.0        # listed at this many times the national rate
+PRIOR = 2.0         # weight of the national average, in crashes
+MIN_CRASHES = 4
+STRETCH_MI = 10.0
+STRETCH_EXPECTED = 1.5  # quiet roads get longer stretches, until about this many crashes would be average
+NEAR_M = 60         # a crash this close to a road can belong to it
+NEAR_SAME_M = 200   # ... or this close when the crash record names that route
 UA = "TruckAlertsMaps/1.0 (crash hotspot builder; github.com/WheelMonk/truck-alerts-maps)"
 
 FARS_URL = "https://static.nhtsa.gov/nhtsa/downloads/FARS/{y}/National/FARS{y}NationalCSV.zip"
-VDOT_URL = "https://services.arcgis.com/p5v98VHDX9Atv3l7/ArcGIS/rest/services/Full_Crash/FeatureServer/0/query"
-VDOT_FIELDS = ["OBJECTID", "CRASH_YEAR", "LAT", "LON", "CRASH_SEVERITY", "WEATHER_CONDITION",
-               "ROADWAY_SURFACE_COND", "LIGHT_CONDITION", "RTE_NM", "ROUTE_OR_STREET_NM"]
+# HPMS gets a new dataset id each year. When changing it, run --national-miles and update the figure.
+HPMS_YEAR = 2024
+HPMS_URL = "https://data.transportation.gov/resource/42um-tgh5.json"
+HPMS_WHERE = "aadt > 0 AND f_system <= 6 AND facility_type in (1, 2)"  # no ramps, no local streets
+NATIONAL_DAILY_MILES = 7_758_748_373  # on those road classes, all states (2.83 trillion a year)
+PAGE = 30000
 
-# FIPS state codes used by FARS, by state name as in states.json.
+# FIPS state codes, by state name as in states.json, and postal codes for route names.
 FIPS = {
-    1: "Alabama", 2: "Alaska", 4: "Arizona", 5: "Arkansas", 6: "California", 8: "Colorado", 9: "Connecticut",
-    10: "Delaware", 11: "District of Columbia", 12: "Florida", 13: "Georgia", 15: "Hawaii", 16: "Idaho",
-    17: "Illinois", 18: "Indiana", 19: "Iowa", 20: "Kansas", 21: "Kentucky", 22: "Louisiana", 23: "Maine",
-    24: "Maryland", 25: "Massachusetts", 26: "Michigan", 27: "Minnesota", 28: "Mississippi", 29: "Missouri",
-    30: "Montana", 31: "Nebraska", 32: "Nevada", 33: "New Hampshire", 34: "New Jersey", 35: "New Mexico",
-    36: "New York", 37: "North Carolina", 38: "North Dakota", 39: "Ohio", 40: "Oklahoma", 41: "Oregon",
-    42: "Pennsylvania", 44: "Rhode Island", 45: "South Carolina", 46: "South Dakota", 47: "Tennessee",
-    48: "Texas", 49: "Utah", 50: "Vermont", 51: "Virginia", 53: "Washington", 54: "West Virginia",
-    55: "Wisconsin", 56: "Wyoming",
+    1: ("Alabama", "AL"), 2: ("Alaska", "AK"), 4: ("Arizona", "AZ"), 5: ("Arkansas", "AR"), 6: ("California", "CA"),
+    8: ("Colorado", "CO"), 9: ("Connecticut", "CT"), 10: ("Delaware", "DE"), 11: ("District of Columbia", "DC"),
+    12: ("Florida", "FL"), 13: ("Georgia", "GA"), 15: ("Hawaii", "HI"), 16: ("Idaho", "ID"), 17: ("Illinois", "IL"),
+    18: ("Indiana", "IN"), 19: ("Iowa", "IA"), 20: ("Kansas", "KS"), 21: ("Kentucky", "KY"), 22: ("Louisiana", "LA"),
+    23: ("Maine", "ME"), 24: ("Maryland", "MD"), 25: ("Massachusetts", "MA"), 26: ("Michigan", "MI"),
+    27: ("Minnesota", "MN"), 28: ("Mississippi", "MS"), 29: ("Missouri", "MO"), 30: ("Montana", "MT"),
+    31: ("Nebraska", "NE"), 32: ("Nevada", "NV"), 33: ("New Hampshire", "NH"), 34: ("New Jersey", "NJ"),
+    35: ("New Mexico", "NM"), 36: ("New York", "NY"), 37: ("North Carolina", "NC"), 38: ("North Dakota", "ND"),
+    39: ("Ohio", "OH"), 40: ("Oklahoma", "OK"), 41: ("Oregon", "OR"), 42: ("Pennsylvania", "PA"),
+    44: ("Rhode Island", "RI"), 45: ("South Carolina", "SC"), 46: ("South Dakota", "SD"), 47: ("Tennessee", "TN"),
+    48: ("Texas", "TX"), 49: ("Utah", "UT"), 50: ("Vermont", "VT"), 51: ("Virginia", "VA"), 53: ("Washington", "WA"),
+    54: ("West Virginia", "WV"), 55: ("Wisconsin", "WI"), 56: ("Wyoming", "WY"),
 }
 
 # FARS codes (FARS Analytical User's Manual). WEATHER: 2 rain; 3 sleet/hail, 4 snow,
 # 11 blowing snow, 12 freezing rain. LGT_COND: 2 dark not lighted, 3 dark lighted, 6 dark unknown.
 FARS_WET, FARS_ICE, FARS_DARK = {2}, {3, 4, 11, 12}, {2, 3, 6}
-# VDOT (Virginia FR300 police report) codes. Surface: 1 dry, 2 wet, 3 snowy, 4 icy, 9 standing/moving
-# water, 10 slush. Weather: 1 no adverse, 3 fog, 4 mist, 5 rain, 6 snow, 7 sleet/hail.
-# Light: 1 dawn, 2 daylight, 3 dusk, 4-6 darkness. (Checked against the counts in a full 2021-2025 pull.)
-VDOT_WET_SURF, VDOT_ICE_SURF = {2, 9}, {3, 4, 10}
-VDOT_WET_WX, VDOT_ICE_WX = {4, 5}, {6, 7}
-VDOT_DARK = {4, 5, 6}
+# HPMS route signing: 2 interstate, 3 US, 4 state route. FARS ROUTE: 1, 2, 3 for the same.
+SIGNED = {2: "I", 3: "US", 4: "ST"}
+FARS_ROUTE = {1: "I", 2: "US", 3: "ST"}
 
-Crash = collections.namedtuple("Crash", "lat lon severe fatal wet ice dark road")
+Crash = collections.namedtuple("Crash", "lat lon wet ice dark cls numbers road")
+Section = collections.namedtuple("Section", "route begin miles cls daily kind number qualifier county name line")
 
 
 def log(*a):
     print(*a, file=sys.stderr, flush=True)
 
 
-def fetch(url, tries=6):
+def fetch(url, tries=7):
     for i in range(tries):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": UA})
             with urllib.request.urlopen(req, timeout=300) as r:
                 return r.read()
         except urllib.error.HTTPError as e:
-            if e.code in (403, 404):  # not published (yet)
+            if e.code in (400, 403, 404):  # a bad query, or not published (yet)
                 raise
             err = e
         except Exception as e:  # network drops: try again
             err = e
-        log(f"  retry {i + 1} for {url}: {err}")
+        log(f"  retry {i + 1} for {url[:90]}: {err}")
         time.sleep(min(60, 10 * (i + 1)))
     raise IOError(f"couldn't download {url}: {err}")
 
 
-def code(v):
-    """Leading number of a coded value ('2', '2. Wet', 2.0) or None."""
-    m = re.match(r"\s*(\d+)", str(v if v is not None else ""))
-    return int(m.group(1)) if m else None
+def num(v):
+    try:
+        return int(float(v))
+    except (TypeError, ValueError):
+        return None
 
 
 # ---------- FARS ----------
@@ -131,163 +144,267 @@ def fars_years(work):
 
 
 def parse_fars(texts):
-    """{state name: [Crash]} from accident.csv texts."""
-    out = collections.defaultdict(list)
-    skipped, per_file = 0, []
+    """({state code: [Crash]}, fatal crashes nationwide on road classes 1-6) from accident.csv texts."""
+    out, national = collections.defaultdict(list), 0
     for text in texts:
-        before = sum(map(len, out.values()))
+        usable = 0
         for row in csv.DictReader(io.StringIO(text)):
-            row = {re.sub(r"[^A-Z_]", "", k.upper()): v for k, v in row.items() if k}
+            cls, state = num(row.get("FUNC_SYS")), num(row.get("STATE"))
+            if state not in FIPS:
+                continue
+            national += cls in range(1, 7)
             try:
                 lat, lon = float(row["LATITUDE"]), float(row["LONGITUD"])
             except (KeyError, ValueError):
-                skipped += 1
                 continue
-            if not (-90 < lat < 90 and -180 < lon < 180) or lat in (77.7777, 88.8888, 99.9999):
-                skipped += 1
+            if not 15 < lat < 72 or not -180 < lon < -60:  # 77.7777, 88.8888, 99.9999 = unknown
                 continue
-            state = FIPS.get(code(row.get("STATE")))
-            if not state:
-                continue
-            wx, light = code(row.get("WEATHER")), code(row.get("LGT_COND"))
-            out[state].append(Crash(lat, lon, True, True, wx in FARS_WET, wx in FARS_ICE,
-                                    light in FARS_DARK, tidy_road(row.get("TWAY_ID", ""))))
-        per_file.append(sum(map(len, out.values())) - before)
-        log(f"  FARS file: {per_file[-1]} crashes")
-    log(f"FARS: {sum(map(len, out.values()))} crashes with a location, {skipped} without")
-    if texts and any(n == 0 for n in per_file):
-        raise ValueError("a FARS file had no usable crashes; its columns may have changed")
+            wx, light = num(row.get("WEATHER")), num(row.get("LGT_COND"))
+            road = (row.get("TWAY_ID") or "").strip()
+            # Every route number on the record: "US-31 SR-3" is both.
+            numbers = {int(n) for n in re.findall(r"(?<!\d)0*(\d{1,4})(?!\d)", road)} if FARS_ROUTE.get(num(row.get("ROUTE"))) else set()
+            out[state].append(Crash(lat, lon, wx in FARS_WET, wx in FARS_ICE, light in FARS_DARK, cls, numbers, road))
+            usable += 1
+        log(f"  FARS file: {usable} crashes with a location")
+        if usable < 20000:
+            raise ValueError("a FARS file had too few usable crashes; its columns may have changed")
+    return out, national
+
+
+# ---------- HPMS ----------
+
+def hpms(**query):
+    return json.loads(fetch(HPMS_URL + "?" + urllib.parse.urlencode({"$" + k: v for k, v in query.items()})))
+
+
+def national_miles():
+    """Daily miles driven nationwide on the road classes used here. One query per state (all at once times out)."""
+    def one(code):
+        rows = hpms(select="sum(aadt * sectionlength) as v", where=f"{HPMS_WHERE} AND stateid = {code}")
+        return float(rows[0]["v"])
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        return sum(pool.map(one, FIPS))
+
+
+def fetch_sections(code, work):
+    """A state's road sections with traffic, as raw rows (cached)."""
+    cache = os.path.join(work, f"hpms{HPMS_YEAR}-{code}.jsonl.gz")
+    if not os.path.exists(cache):
+        where = f"{HPMS_WHERE} AND stateid = {code}"
+        counts = {r["f_system"]: int(r["n"]) for r in hpms(select="f_system, count(*) as n", where=where, group="f_system")}
+        with gzip.open(cache + ".tmp", "wt") as f:
+            for cls, n in sorted(counts.items()):
+                # Every query reads the whole table, so a few big ones; split by row number, since sorting is slow.
+                parts, got = math.ceil(n / PAGE), 0
+                for i in range(parts):
+                    rows = hpms(
+                        select="route_id,begin_point,sectionlength,county_id,f_system,aadt,route_number,route_signing,"
+                               "route_qualifier,routename,simplify_preserve_topology(line, 0.0001) as line",
+                        where=f"{where} AND f_system = {cls} AND shapeid % {parts} = {i}", limit=n + 1)
+                    got += len(rows)
+                    f.writelines(json.dumps(r) + "\n" for r in rows)
+                if got != n:
+                    raise ValueError(f"got {got} of {n} road sections of class {cls}")
+        os.replace(cache + ".tmp", cache)
+        log(f"  HPMS {FIPS[code][0]}: {sum(counts.values())} sections downloaded")
+    with gzip.open(cache, "rt") as f:
+        return [json.loads(l) for l in f]
+
+
+def parse_sections(rows):
+    out = []
+    for r in rows:
+        line = (r.get("line") or {})
+        parts = [line.get("coordinates")] if line.get("type") == "LineString" else line.get("coordinates") or []
+        parts = [[(round(p[0], 5), round(p[1], 5)) for p in part] for part in parts if part and len(part) > 1]
+        miles = float(r.get("sectionlength") or 0)
+        if not parts or miles <= 0:
+            continue
+        kind, number = SIGNED.get(num(r.get("route_signing"))), num(r.get("route_number"))
+        if not number:
+            kind = None
+        out.append(Section(r["route_id"], float(r.get("begin_point") or 0), miles, num(r["f_system"]), float(r["aadt"]),
+                           kind, number if kind else None, num(r.get("route_qualifier")) if kind else None,
+                           num(r.get("county_id")), (r.get("routename") or "").strip(), parts))
     return out
 
 
-# ---------- VDOT ----------
+# ---------- rating ----------
 
-def fetch_vdot(work):
-    """All Virginia crashes from the last YEARS full years, as a list of attribute dicts (cached)."""
-    last = time.gmtime().tm_year - 1
-    first = last - YEARS + 1
-    cache = os.path.join(work, f"vdot-{first}-{last}.jsonl")
-    if os.path.exists(cache):
-        with open(cache) as f:
-            return [json.loads(l) for l in f], (first, last)
-    rows, after = [], -1
-    with open(cache + ".tmp", "w") as f:
-        while True:
-            q = {
-                "where": f"CRASH_YEAR >= '{first}' AND CRASH_YEAR <= '{last}' AND OBJECTID > {after}",
-                "outFields": ",".join(VDOT_FIELDS), "returnGeometry": "false",
-                "orderByFields": "OBJECTID", "resultRecordCount": "2000", "f": "json",
-            }
-            page = json.loads(fetch(VDOT_URL + "?" + urllib.parse.urlencode(q)))
-            if "error" in page:
-                raise IOError(f"VDOT: {page['error']}")
-            feats = [ft["attributes"] for ft in page.get("features", [])]
-            if not feats:
-                break
-            for a in feats:
-                f.write(json.dumps(a) + "\n")
-            rows += feats
-            after = feats[-1]["OBJECTID"]
-            if len(rows) % 50000 < len(feats):
-                log(f"  VDOT: {len(rows)} crashes so far")
-    os.replace(cache + ".tmp", cache)
-    return rows, (first, last)
-
-
-def parse_vdot(rows):
-    out, skipped = [], 0
-    seen = {k: collections.Counter() for k in ("CRASH_SEVERITY", "WEATHER_CONDITION", "ROADWAY_SURFACE_COND", "LIGHT_CONDITION", "RTE_NM")}
-    for a in rows:
-        for k in seen:
-            seen[k][str(a.get(k))] += 1
-        try:
-            lat, lon = float(a["LAT"]), float(a["LON"])
-        except (TypeError, ValueError, KeyError):
-            skipped += 1
+def stretches(sections, national_rate):
+    """Section indexes grouped into stretches of about STRETCH_MI, or longer on quiet roads."""
+    groups = collections.defaultdict(list)
+    for i, s in enumerate(sections):
+        groups[(s.kind, s.number, s.qualifier, s.county) if s.kind and s.county else (s.route,)].append(i)
+    out = []
+    for key, idx in groups.items():
+        total = sum(sections[i].miles for i in idx)
+        n = max(1, min(round(total / STRETCH_MI), int(expected_crashes(sections, idx, national_rate) / STRETCH_EXPECTED)))
+        if n == 1:
+            out.append(idx)
             continue
-        if not (36 < lat < 40 and -84 < lon < -75):
-            skipped += 1
-            continue
-        sev = str(a.get("CRASH_SEVERITY") or "").strip().upper()[:1]
-        surf, wx, light = code(a.get("ROADWAY_SURFACE_COND")), code(a.get("WEATHER_CONDITION")), code(a.get("LIGHT_CONDITION"))
-        out.append(Crash(lat, lon, sev in ("K", "A"), sev == "K",
-                         surf in VDOT_WET_SURF or wx in VDOT_WET_WX, surf in VDOT_ICE_SURF or wx in VDOT_ICE_WX,
-                         light in VDOT_DARK, tidy_road(a.get("RTE_NM") or a.get("ROUTE_OR_STREET_NM") or "")))
-    log(f"VDOT: {len(out)} crashes with a location, {skipped} without")
-    for k, c in seen.items():  # so the build log shows whether the codes look as expected
-        log(f"  {k}: {dict(c.most_common(12))}")
+        if len(key) == 1:
+            order = sorted(idx, key=lambda i: sections[i].begin)
+        else:
+            # A county's part of a route can be several route ids, each with its own mile points,
+            # so it's cut along the direction it runs instead.
+            order = [i for _, i in sorted(zip(along_axis([sections[i].line[0][0] for i in idx]), idx))]
+        cur, done, k = [], 0.0, 1
+        for i in order:
+            cur.append(i)
+            done += sections[i].miles
+            if done >= total * k / n and k < n:
+                out.append(cur)
+                cur, k = [], k + 1
+        if cur:
+            out.append(cur)
     return out
 
 
-# ---------- hotspots ----------
-
-def tidy_road(name):
-    """Short road label: 'I-95', 'US-29', 'SR-7', or the street name. VDOT route names look like
-    'R-VA   IS00095NB' or 'R-VA   US00029SB'; FARS TWAY_ID like 'I-95' or 'SR-7'."""
-    s = re.sub(r"\s+", " ", str(name or "")).strip()
-    m = re.match(r"^R-VA\s*(IS|US|SR)0*(\d+)", s)
-    if m:
-        return {"IS": "I-", "US": "US-", "SR": "VA-"}[m.group(1)] + m.group(2)
-    if re.match(r"^R-VA", s):
-        return ""  # secondary/local route ids aren't useful aloud
-    return s[:40]
+def expected_crashes(sections, idx, national_rate):
+    """Fatal crashes these sections would have had at the national rate."""
+    return sum(sections[i].daily * sections[i].miles for i in idx) * 365.25 * YEARS * national_rate
 
 
-def hotspots(crashes, all_severities):
-    if not crashes:
-        return []
+def along_axis(points):
+    """How far along the points' main direction each one is."""
+    import numpy as np
+    p = np.array(points, dtype=float)
+    p[:, 0] *= math.cos(math.radians(p[:, 1].mean()))
+    p -= p.mean(axis=0)
+    w, v = np.linalg.eigh(p.T @ p)
+    return (p @ v[:, 1]).tolist()
+
+
+def assign(crashes, sections):
+    """The section each crash happened on, or None."""
+    import numpy as np
+    from shapely import STRtree, linestrings, points
+    if not sections or not crashes:
+        return [None] * len(crashes)
     lat0 = sum(c.lat for c in crashes) / len(crashes)
-    dlon = CELL_DEG / max(0.2, math.cos(math.radians(lat0)))
-    cells = collections.defaultdict(list)
-    for c in crashes:
-        cells[(math.floor(c.lat / CELL_DEG), math.floor(c.lon / dlon))].append(c)
-    weight = {k: sum(3 if c.severe else 1 for c in v) for k, v in cells.items()}
-
-    def around(k):
-        return [(k[0] + i, k[1] + j) for i in (-1, 0, 1) for j in (-1, 0, 1)]
-
-    score = {k: sum(weight.get(n, 0) for n in around(k)) for k in cells}
-    min_n = MIN_CRASHES_ALL if all_severities else MIN_CRASHES_FATAL_ONLY
-    used, found = set(), []
-    for k in sorted(score, key=score.get, reverse=True):
-        if k in used:
-            continue
-        group = [n for n in around(k) if n in cells and n not in used]
-        members = [c for n in group for c in cells[n]]
-        if len(members) < min_n:
-            continue
-        used.update(around(k))
-        found.append((sum(3 if c.severe else 1 for c in members), members))
-    found.sort(key=lambda t: t[0], reverse=True)
-    if all_severities:
-        found = found[:max(1, round(len(found) * TOP_FRACTION))]
-    return [describe(m) for _, m in found[:MAX_HOTSPOTS]]
+    kx, ky = 111320 * math.cos(math.radians(lat0)), 110540
+    lines, owner = [], []
+    for i, s in enumerate(sections):
+        for part in s.line:
+            lines.append(linestrings([(x * kx, y * ky) for x, y in part]))
+            owner.append(i)
+    pts = points([(c.lon * kx, c.lat * ky) for c in crashes])
+    tree = STRtree(lines)
+    ci, li = tree.query(pts, predicate="dwithin", distance=NEAR_SAME_M)
+    dist = np.array([pts[c].distance(lines[l]) for c, l in zip(ci, li)])
+    best = [(float("inf"), None)] * len(crashes)
+    for c, l, d in zip(ci.tolist(), li.tolist(), dist.tolist()):
+        crash, s = crashes[c], sections[owner[l]]
+        same = s.number is not None and s.number in crash.numbers
+        if not same and (d > NEAR_M or crash.cls not in range(1, 7)):
+            continue  # a crash on a local street isn't the nearby highway's
+        cost = d + (0 if same or not crash.numbers else 60) + (0 if s.cls == crash.cls else 30)
+        if cost < best[c][0]:
+            best[c] = (cost, owner[l])
+    return [b[1] for b in best]
 
 
-def describe(members):
-    lat = sum(c.lat for c in members) / len(members)
-    lon = sum(c.lon for c in members) / len(members)
-    kx = 111320 * math.cos(math.radians(lat))
-    d = sorted(math.hypot((c.lat - lat) * 110540, (c.lon - lon) * kx) for c in members)
-    radius = d[min(len(d) - 1, int(len(d) * 0.9))]
-    roads = collections.Counter(c.road for c in members if c.road)
-    return {
-        "lat": round(lat, 5), "lon": round(lon, 5), "r": int(min(600, max(150, radius + 50))),
-        "n": len(members), "k": sum(c.fatal for c in members), "a": sum(c.severe and not c.fatal for c in members),
-        "wet": sum(c.wet for c in members), "ice": sum(c.ice for c in members), "dark": sum(c.dark for c in members),
-        "road": roads.most_common(1)[0][0] if roads else "",
-    }
+def road_name(postal, sections, idx, crashes):
+    s = sections[idx[0]]
+    if s.kind:
+        # Without "Business" or "Bypass": states fill that field in too loosely to say it aloud.
+        business = " Business" if s.kind == "I" and s.cls != 1 else ""  # an interstate's old road through town
+        return f"{postal if s.kind == 'ST' else s.kind}-{s.number}{business}"
+    # Not a numbered route: the name most of it has, else what the crash records call it.
+    names = collections.Counter()
+    for i in idx:
+        names[sections[i].name] += sections[i].miles
+    calls = collections.Counter(c.road for c in crashes)
+    for name in [n for n, _ in names.most_common()] + [n for n, _ in calls.most_common()]:
+        t = tidy_name(name, s.route)
+        if t:
+            return t
+    return ""
+
+
+def tidy_name(name, route):
+    """A name fit to say aloud, or "" ("PERRIN DR" -> "Perrin Dr"; ids like "01090001700N" -> "")."""
+    n = re.sub(r"\s+", " ", name or "").strip()
+    if n == route or len(n) > 40 or re.search(r"\d{5}|[_*#/;|]|\d[A-Z]{2,}\d", n) or not re.search(r"[A-Za-z]{3}", n):
+        return ""
+    if re.search(r"unknown|unnamed|not reported|no name", n, re.I):
+        return ""
+    return " ".join(w if re.fullmatch(r"(?:N|S|E|W|NE|NW|SE|SW|US|FM|CR|SR|RM)", w) else w.capitalize() for w in n.split())
+
+
+def rate(postal, crashes, sections, national_rate):
+    """The listed stretches: dicts with name, cond, lines, plus the figures for the report."""
+    where = assign(crashes, sections)
+    by_section = collections.defaultdict(list)
+    for c, i in zip(crashes, where):
+        if i is not None:
+            by_section[i].append(c)
+    found = []
+    for idx in stretches(sections, national_rate):
+        mine = [c for i in idx for c in by_section.get(i, ())]
+        expected = expected_crashes(sections, idx, national_rate)
+        x = (len(mine) + PRIOR) / (expected + PRIOR)
+        if len(mine) >= MIN_CRASHES and x >= FLAG_X:
+            found.append({
+                "name": road_name(postal, sections, idx, mine), "cond": condition(mine),
+                "lines": join_lines([p for i in idx for p in sections[i].line]),
+                "crashes": len(mine), "expected": expected, "x": x, "miles": sum(sections[i].miles for i in idx),
+                "county": sections[idx[0]].county, "class": sections[idx[0]].cls,
+            })
+    found.sort(key=lambda r: -r["x"])
+    return found, sum(i is not None for i in where)
+
+
+def condition(crashes):
+    """What stands out among the crashes, if anything (about half of all fatal crashes are after dark)."""
+    n = len(crashes)
+    if (k := sum(c.ice for c in crashes)) >= 3 and k >= n * 0.2:
+        return "ice"
+    if (k := sum(c.wet for c in crashes)) >= 3 and k >= n * 0.35:
+        return "wet"
+    if sum(c.dark for c in crashes) >= max(4, n * 0.75):
+        return "dark"
+    return ""
+
+
+def join_lines(parts):
+    """Sections joined into as few lines as possible, simplified to about 10 m, as encoded polylines."""
+    from shapely import MultiLineString, line_merge
+    parts = [p for p in parts if len(set(p)) > 1]
+    merged = line_merge(MultiLineString(parts)).simplify(0.0001)
+    lines = merged.geoms if merged.geom_type == "MultiLineString" else [merged]
+    return [encode([(y, x) for x, y in l.coords]) for l in lines]
+
+
+def encode(points):
+    """Google encoded polyline, 5 decimals."""
+    out, last = [], (0, 0)
+    for lat, lon in points:
+        now = (round(lat * 1e5), round(lon * 1e5))
+        for a, b in zip(now, last):
+            v = (a - b) << 1
+            v = ~v if a < b else v
+            while v >= 0x20:
+                out.append(chr((0x20 | (v & 0x1F)) + 63))
+                v >>= 5
+            out.append(chr(v + 63))
+        last = now
+    return "".join(out)
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--states", default="all", help="all, or slugs separated by commas")
     p.add_argument("--states-file", default=os.path.join(os.path.dirname(__file__), "..", "states.json"))
-    p.add_argument("--out", required=True)
+    p.add_argument("--out", default="hotspots")
     p.add_argument("--work", default="work")
-    p.add_argument("--fars-csv", nargs="*", help="local accident.csv files (tests); skips downloads")
-    p.add_argument("--vdot-jsonl", help="local VDOT rows (tests); skips the download")
+    p.add_argument("--report", help="also write the figures behind each listed stretch to this CSV file")
+    p.add_argument("--national-miles", action="store_true", help="print the figure for NATIONAL_DAILY_MILES and stop")
     args = p.parse_args()
+    if args.national_miles:
+        print(round(national_miles()))
+        return
 
     with open(args.states_file) as f:
         states = json.load(f)["states"]
@@ -298,58 +415,66 @@ def main():
     os.makedirs(args.out, exist_ok=True)
     os.makedirs(args.work, exist_ok=True)
 
-    if args.fars_csv is not None:
-        texts = {}
-        for path in args.fars_csv:
-            with open(path, encoding="latin-1") as f:
-                texts[len(texts)] = f.read()
-        years = None
-    else:
-        texts = fars_years(args.work)
-        years = (min(texts), max(texts))
-    fars = parse_fars(texts.values())
-    fars_src = {"name": "NHTSA Fatality Analysis Reporting System (FARS)", "years": years,
-                "severities": "fatal", "url": "https://www.nhtsa.gov/research-data/fatality-analysis-reporting-system-fars"}
+    texts = fars_years(args.work)
+    years = (min(texts), max(texts))
+    crashes, national = parse_fars(texts.values())
+    national_rate = national / (NATIONAL_DAILY_MILES * 365.25 * YEARS)
+    log(f"National average: {national_rate * 1e8:.3f} fatal crashes per 100 million miles driven ({national} crashes)")
 
-    vdot = None
-    if any(s["slug"] == "virginia" for s in states):
-        try:
-            if args.vdot_jsonl:
-                with open(args.vdot_jsonl) as f:
-                    rows, vyears = [json.loads(l) for l in f], None
-            else:
-                rows, vyears = fetch_vdot(args.work)
-            vdot = (parse_vdot(rows), vyears)
-            if len(vdot[0]) < 1000 and not args.vdot_jsonl:
-                log("VDOT returned too few crashes; using FARS for Virginia")
-                vdot = None
-        except Exception as e:
-            log(f"VDOT unavailable ({e}); using FARS for Virginia")
-
+    code_of = {name: code for code, (name, _) in FIPS.items()}
     built = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    for s in states:
-        if s["slug"] == "virginia" and vdot:
-            crashes, all_sev = vdot[0], True
-            source = {"name": "Virginia Department of Transportation crash data", "years": vdot[1],
-                      "severities": "all", "url": "https://www.virginiaroads.org"}
-        else:
-            crashes, all_sev, source = fars.get(s["name"], []), False, fars_src
-        spots = hotspots(crashes, all_sev)
-        doc = {
-            "format": 1, "region": s["slug"], "name": s["name"], "built": built,
-            "years": YEARS, "source": source,
-            "rule": (f"~1 km areas with at least {MIN_CRASHES_ALL} crashes in {YEARS} years, top {int(TOP_FRACTION * 100)}% "
-                     "by crashes (fatal and serious-injury crashes count 3)" if all_sev else
-                     f"~1 km areas with at least {MIN_CRASHES_FATAL_ONLY} fatal crashes in {YEARS} years"),
-            "fields": {"lat": "centre", "lon": "centre", "r": "radius in metres", "n": "crashes",
-                       "k": "fatal crashes", "a": "serious-injury crashes", "wet": "on wet roads or in rain",
-                       "ice": "in snow or ice", "dark": "after dark", "road": "road most were on"},
-            "hotspots": spots,
-        }
-        path = os.path.join(args.out, f"{s['slug']}.json")
-        with open(path, "w") as f:
-            json.dump(doc, f, separators=(",", ":"))
-        log(f"{s['name']}: {len(crashes)} crashes -> {len(spots)} hotspots ({os.path.getsize(path) >> 10} KB)")
+    report, failed = [], []
+
+    def download(s):
+        fetch_sections(code_of[s["name"]], args.work)
+
+    # The downloads are the slow part (the server takes about half a minute a page), so a few run at once.
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        jobs = [(s, pool.submit(download, s)) for s in states]
+        for s, job in jobs:
+            code = code_of[s["name"]]
+            try:
+                job.result()
+                sections = parse_sections(fetch_sections(code, args.work))
+                if not sections:
+                    raise ValueError("no road sections")
+            except Exception as e:
+                log(f"{s['name']}: FAILED, keeping what's published ({e})")
+                failed.append(s["slug"])
+                continue
+            mine = crashes.get(code, [])
+            roads, placed = rate(FIPS[code][1], mine, sections, national_rate)
+            doc = {
+                "format": 2, "region": s["slug"], "name": s["name"], "built": built,
+                "sources": [
+                    {"name": "NHTSA Fatality Analysis Reporting System (FARS)", "years": years,
+                     "url": "https://www.nhtsa.gov/research-data/fatality-analysis-reporting-system-fars"},
+                    {"name": "FHWA Highway Performance Monitoring System (HPMS)", "years": [HPMS_YEAR, HPMS_YEAR],
+                     "url": "https://data.transportation.gov/d/42um-tgh5"},
+                ],
+                "rule": f"road stretches of about {STRETCH_MI:.0f} miles (longer on quiet roads) with at least {FLAG_X:g} times the national rate of "
+                        "fatal crashes per mile driven",
+                "fields": {"name": "road", "cond": "what stands out among its crashes: ice, wet, dark or nothing",
+                           "lines": "encoded polylines, 5 decimals"},
+                "roads": [{k: r[k] for k in ("name", "cond", "lines")} for r in roads],
+            }
+            path = os.path.join(args.out, f"{s['slug']}.json")
+            with open(path, "w") as f:
+                json.dump(doc, f, separators=(",", ":"))
+            miles, all_miles = sum(r["miles"] for r in roads), sum(x.miles for x in sections)
+            log(f"{s['name']}: {placed} of {len(mine)} fatal crashes placed; {len(roads)} stretches listed, {miles:,.0f} of "
+                f"{all_miles:,.0f} miles ({100 * miles / all_miles:.1f}%), {os.path.getsize(path) >> 10} KB")
+            report += [{"state": s["slug"], **{k: r[k] for k in ("name", "county", "class", "miles", "crashes", "expected", "x", "cond")}}
+                       for r in roads]
+    if args.report:
+        with open(args.report, "w", newline="") as f:
+            w = csv.DictWriter(f, ["state", "name", "county", "class", "miles", "crashes", "expected", "x", "cond"])
+            w.writeheader()
+            w.writerows({k: round(v, 2) if isinstance(v, float) else v for k, v in r.items()} for r in report)
+    if failed:
+        log(f"Failed: {','.join(failed)}")
+        if len(failed) == len(states):
+            sys.exit(1)
 
 
 if __name__ == "__main__":

@@ -12,8 +12,9 @@ name: Map packs
 #                         routes across state lines. The manifest's routing_build names the graph. A run for
 #                         only some states keeps each state's nationwide piece as it is.
 #   search.sqlite       - offline destination search: towns, places, addresses, streets (scripts/build_search.py)
-#   crash_hotspots.json - places with many crashes in the last 5 years (scripts/build_hotspots.py; NHTSA FARS,
-#                         plus VDOT for Virginia). Also refreshed on its own each year by crash-hotspots.yml.
+#   crash_hotspots.json - roads at least twice as dangerous as the national average (NHTSA FARS fatal crashes, FHWA
+#                         HPMS traffic; scripts/build_hotspots.py). Built yearly by crash-hotspots.yml; a map build
+#                         keeps the published file.
 #   alpr_cameras.json   - license plate reader cameras (OpenStreetMap surveillance:type=ALPR, as DeFlock maps;
 #                         scripts/build_cameras.py). Also refreshed on its own each week by alpr-cameras.yml.
 #   cell_coverage.bin   - where each carrier's phones get a signal in a moving vehicle (FCC National Broadband
@@ -109,30 +110,10 @@ jobs:
           echo "matrix={\"state\":$M}" >> "$GITHUB_OUTPUT"
           echo "$M" | jq -r '.[].name'
 
-  # Crash data is national, so it's downloaded once here rather than in every state's job.
-  hotspots:
-    needs: plan
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - name: Build crash hotspots
-        env:
-          WANT: ${{ join(fromJson(needs.plan.outputs.matrix).state.*.slug, ',') }}
-        run: python3 scripts/build_hotspots.py --states "$WANT" --out hotspots --work work
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: hotspots
-          path: hotspots
-          retention-days: 3
-
   build:
     permissions:
       contents: write
-    needs: [plan, hotspots]
-    # Map packs still build if the crash data couldn't be fetched; they keep the old hotspot file.
-    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 360
     strategy:
@@ -234,24 +215,15 @@ jobs:
           osmium export work/alpr.osm.pbf -f geojsonseq -a type,id -o work/alpr.geojsonseq --overwrite
           python3 scripts/build_cameras.py --geojsonseq work/alpr.geojsonseq --out pack/alpr_cameras.json
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        continue-on-error: true
-        with:
-          name: hotspots
-          path: /tmp/hotspots
-
-      - name: Crash hotspots
+      - name: Crash hotspots (kept from the published pack)
         continue-on-error: true
         run: |
-          if [ -f "/tmp/hotspots/$REGION.json" ]; then
-            cp "/tmp/hotspots/$REGION.json" pack/crash_hotspots.json
-          elif gh release download "pack-$REGION" -p "$REGION-crash-hotspots.json" -D /tmp/old 2>/dev/null; then
-            echo "No new crash hotspots; keeping the ones already published."
-            cp "/tmp/old/$REGION-crash-hotspots.json" pack/crash_hotspots.json
+          # Made by the Crash hotspots workflow, not here; keep it so this build doesn't drop it.
+          if gh release download "pack-$REGION" -p "$REGION-crash-hotspots.json" -D /tmp/oldspots 2>/dev/null; then
+            cp "/tmp/oldspots/$REGION-crash-hotspots.json" pack/crash_hotspots.json
           else
-            echo "No crash hotspots for this state."
+            echo "No crash hotspots published for this state yet."
           fi
-          test -f pack/crash_hotspots.json && jq '.hotspots | length' pack/crash_hotspots.json || true
 
       - name: Cell coverage (kept from the published pack)
         continue-on-error: true
