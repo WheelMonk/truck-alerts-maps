@@ -1,6 +1,6 @@
 name: Cell coverage
 
-# Adds cell_coverage.bin (where AT&T, Verizon, T-Mobile and UScellular phones get a signal in a
+# Adds cell_coverage.bin (where AT&T, Verizon and T-Mobile phones get a signal in a
 # moving vehicle) to each published state map pack, without rebuilding the maps. The app uses it to
 # warn about dead zones on a planned route, and again about 15 minutes before reaching one.
 # Source: FCC National Broadband Map, provider hexagon coverage for mobile broadband (4G LTE and 5G);
@@ -18,6 +18,10 @@ on:
       states:
         description: "States to refresh: all, or slugs separated by commas"
         default: all
+      dry_run:
+        description: "Only build the files and print what's in them; publish nothing"
+        type: boolean
+        default: false
   schedule:
     - cron: "0 9 20 * *" # the 20th of each month; unchanged states are skipped
 
@@ -27,8 +31,9 @@ permissions:
 # One shared queue for every workflow that rewrites the <slug>.json pack manifests,
 # so two of them never patch the same manifest at once. GitHub keeps one run going
 # and one waiting per group: a third run cancels the waiting one (re-run it by hand).
+# A dry run touches no manifest, so it doesn't wait in (or take a place in) that queue.
 concurrency:
-  group: pack-manifests
+  group: ${{ inputs.dry_run == true && format('cell-coverage-dry-run-{0}', github.run_id) || 'pack-manifests' }}
   cancel-in-progress: false
 
 jobs:
@@ -50,10 +55,18 @@ jobs:
       - run: pip install -q h3 numpy
       - name: List the FCC's newest coverage files
         run: python3 scripts/build_coverage.py list --out listing.json
+      - name: Get the state outlines (Census), to tell neighbouring states' land apart
+        run: |
+          for y in 2024 2023; do
+            curl -sfL --retry 5 --retry-delay 20 --retry-all-errors "https://www2.census.gov/geo/tiger/GENZ$y/shp/cb_${y}_us_state_500k.zip" -o census-states.zip && break
+          done
+          unzip -tq census-states.zip
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: fcc-listing
-          path: listing.json
+          path: |
+            listing.json
+            census-states.zip
       - id: pick
         env:
           WANT: ${{ inputs.states || 'all' }}
@@ -94,9 +107,10 @@ jobs:
           mkdir -p work
           # The state's outline, so squares outside it say "no data" rather than "no service".
           curl -sfL --retry 8 --retry-delay 30 --retry-all-errors "https://download.geofabrik.de/$GEOFABRIK.poly" -o "work/$REGION.poly"
-          python3 scripts/build_coverage.py state --listing listing.json --state "$REGION" --poly "work/$REGION.poly" --out work/cell_coverage.bin
+          python3 scripts/build_coverage.py state --listing listing.json --state "$REGION" --poly "work/$REGION.poly" --census census-states.zip --out work/cell_coverage.bin
 
       - name: Add it to the published map pack
+        if: ${{ inputs.dry_run != true }}
         run: |
           f=work/cell_coverage.bin; TAG="pack-$REGION"; ASSET="$REGION-cell-coverage.bin"
           mkdir -p /tmp/m
