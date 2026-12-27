@@ -4,6 +4,7 @@ name: ALPR cameras
 # without rebuilding the maps. Runs every week on its own; run it by hand any time from the
 # Actions tab (ALPR cameras -> Run workflow, "all" or a list like "virginia,maryland").
 # A full map pack build (map-packs.yml) builds the same file the same way.
+# The file also lists ordinary outdoor surveillance cameras (man_made=surveillance), for the app's height chart.
 # Source: OpenStreetMap nodes tagged surveillance:type=ALPR (what DeFlock maps), from each state's
 # Geofabrik extract (updated daily). ODbL. The public Overpass servers time out on state-sized searches.
 
@@ -80,7 +81,7 @@ jobs:
             echo "Download failed (try $try); waiting"; sleep 120
           done
           test -s work/region.osm.pbf
-          osmium tags-filter work/region.osm.pbf n/surveillance:type=ALPR,alpr -o work/alpr.osm.pbf --overwrite
+          osmium tags-filter work/region.osm.pbf n/surveillance:type=ALPR,alpr n/man_made=surveillance -o work/alpr.osm.pbf --overwrite
           osmium export work/alpr.osm.pbf -f geojsonseq -a type,id -o work/alpr.geojsonseq --overwrite
           python3 scripts/build_cameras.py --geojsonseq work/alpr.geojsonseq --out work/alpr_cameras.json
 
@@ -108,7 +109,7 @@ jobs:
           fi
           # Compare the cameras only: the file's build time changes every week.
           if gh release download "$TAG" -p "$ASSET" -O /tmp/old.json --clobber 2>/dev/null \
-             && [ "$(jq -c .cameras /tmp/old.json)" = "$(jq -c .cameras "$f")" ]; then
+             && [ "$(jq -c '[.cameras, .surveillance]' /tmp/old.json)" = "$(jq -c '[.cameras, .surveillance]' "$f")" ]; then
             echo "$REGION: unchanged ($(jq '.cameras | length' "$f") cameras)"; exit 0
           fi
           SIZE=$(stat -c %s "$f"); SHA=$(sha256sum "$f" | cut -d' ' -f1)
@@ -120,4 +121,4 @@ jobs:
              | .bytes = (.files | map(.size) | add) | .cameras_built = (now | todate)' \
             "/tmp/m/$REGION.json" > "/tmp/$REGION.json"
           gh release upload "$TAG" "/tmp/$REGION.json" --clobber
-          echo "$REGION: $(jq '.cameras | length' "$f") cameras published"
+          echo "$REGION: $(jq '.cameras | length' "$f") cameras published, and $(jq '.surveillance | length' "$f") ordinary ones"

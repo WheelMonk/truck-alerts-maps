@@ -3,11 +3,13 @@
 
 Source: OpenStreetMap nodes tagged surveillance:type=ALPR (usually with man_made=surveillance).
 These are the cameras DeFlock (deflock.me) shows; DeFlock's mappers add them to OpenStreetMap.
+The file also has a second list, "surveillance": ordinary outdoor cameras (man_made=surveillance),
+which the app only marks on the route card's height chart.
 Data (c) OpenStreetMap contributors, Open Database License (ODbL).
 
 Input is a state's OpenStreetMap extract (Geofabrik), both in a full map pack build and in the
 weekly camera refresh (the public Overpass servers time out on state-sized searches):
-    osmium tags-filter region.osm.pbf n/surveillance:type=ALPR,alpr -o alpr.osm.pbf
+    osmium tags-filter region.osm.pbf n/surveillance:type=ALPR,alpr n/man_made=surveillance -o alpr.osm.pbf
     osmium export alpr.osm.pbf -f geojsonseq -a type,id -o alpr.geojsonseq
     build_cameras.py --geojsonseq alpr.geojsonseq --out alpr_cameras.json
 
@@ -58,8 +60,27 @@ def directions(tags):
 
 
 def camera(node_id, lat, lon, tags):
+    """An ALPR camera, or None for anything else."""
     if tags.get("surveillance:type", "").upper() != "ALPR":
         return None
+    return entry(node_id, lat, lon, tags)
+
+
+def ordinary(node_id, lat, lon, tags):
+    """An outdoor surveillance camera that isn't a license plate reader, or None for anything else."""
+    kinds = [k.strip().lower() for k in tags.get("surveillance:type", "camera").split(";")]
+    # Guards, gunshot detectors and the like are mapped with the same main tag.
+    if tags.get("man_made") != "surveillance" or "camera" not in kinds or "alpr" in kinds:
+        return None
+    if tags.get("surveillance") == "indoor" or tags.get("indoor") == "yes":
+        return None
+    c = entry(node_id, lat, lon, tags)
+    if tags.get("camera:type") == "dome":
+        c["dir"] = []  # sees all around
+    return c
+
+
+def entry(node_id, lat, lon, tags):
     c = {"id": int(node_id), "lat": round(float(lat), 6), "lon": round(float(lon), 6), "dir": directions(tags)}
     op = tags.get("operator", "").strip()
     brand = (tags.get("manufacturer") or tags.get("brand") or "").strip()
@@ -71,7 +92,8 @@ def camera(node_id, lat, lon, tags):
 
 
 def from_geojsonseq(path):
-    cams = []
+    """The two lists: license plate cameras and ordinary ones."""
+    cams, others = [], []
     with open(path, encoding="utf-8") as f:
         for line in f:
             line = line.strip().lstrip("\x1e")
@@ -85,38 +107,43 @@ def from_geojsonseq(path):
             if props.get("@type", "node") != "node":
                 continue
             lon, lat = geom["coordinates"][:2]
-            c = camera(props.get("@id", 0), lat, lon, props)
-            if c:
-                cams.append(c)
-    return cams
+            for find, out in ((camera, cams), (ordinary, others)):
+                c = find(props.get("@id", 0), lat, lon, props)
+                if c:
+                    out.append(c)
+    return cams, others
 
 
-def document(cams):
-    cams = sorted({c["id"]: c for c in cams}.values(), key=lambda c: c["id"])
+def by_id(cams):
+    return sorted({c["id"]: c for c in cams}.values(), key=lambda c: c["id"])
+
+
+def document(cams, others):
     return {
         "format": 1,
         "built": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "source": "OpenStreetMap surveillance:type=ALPR (as mapped for DeFlock)",
+        "source": "OpenStreetMap surveillance:type=ALPR (as mapped for DeFlock) and man_made=surveillance",
         "license": "ODbL 1.0, (c) OpenStreetMap contributors",
-        "cameras": cams,
+        "cameras": by_id(cams),
+        "surveillance": by_id(others),
     }
 
 
-def write(path, cams):
+def write(path, cams, others):
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(document(cams), f, separators=(",", ":"))
+        json.dump(document(cams, others), f, separators=(",", ":"))
     os.replace(tmp, path)
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--geojsonseq", required=True, help="osmium export of one state's ALPR nodes")
+    ap.add_argument("--geojsonseq", required=True, help="osmium export of one state's camera nodes")
     ap.add_argument("--out", required=True, help="the alpr_cameras.json to write")
     a = ap.parse_args()
-    cams = from_geojsonseq(a.geojsonseq)
-    write(a.out, cams)
-    print(f"{len(cams)} cameras")
+    cams, others = from_geojsonseq(a.geojsonseq)
+    write(a.out, cams, others)
+    print(f"{len(cams)} license plate cameras, {len(others)} other surveillance cameras")
 
 
 if __name__ == "__main__":

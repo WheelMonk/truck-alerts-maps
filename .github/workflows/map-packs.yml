@@ -15,7 +15,8 @@ name: Map packs
 #   crash_hotspots.json - roads at least twice as dangerous as the national average (NHTSA FARS fatal crashes, FHWA
 #                         HPMS traffic; scripts/build_hotspots.py). Built yearly by crash-hotspots.yml; a map build
 #                         keeps the published file.
-#   alpr_cameras.json   - license plate reader cameras (OpenStreetMap surveillance:type=ALPR, as DeFlock maps;
+#   alpr_cameras.json   - license plate reader cameras (OpenStreetMap surveillance:type=ALPR, as DeFlock maps)
+#                         and ordinary outdoor surveillance cameras (man_made=surveillance;
 #                         scripts/build_cameras.py). Also refreshed on its own each week by alpr-cameras.yml.
 #   cell_coverage.bin   - where each carrier's phones get a signal in a moving vehicle (FCC National Broadband
 #                         Map; scripts/build_coverage.py). Built only by cell-coverage.yml (it needs an FCC
@@ -211,7 +212,7 @@ jobs:
       - name: ALPR cameras
         continue-on-error: true
         run: |
-          osmium tags-filter work/region.osm.pbf n/surveillance:type=ALPR,alpr -o work/alpr.osm.pbf --overwrite
+          osmium tags-filter work/region.osm.pbf n/surveillance:type=ALPR,alpr n/man_made=surveillance -o work/alpr.osm.pbf --overwrite
           osmium export work/alpr.osm.pbf -f geojsonseq -a type,id -o work/alpr.geojsonseq --overwrite
           python3 scripts/build_cameras.py --geojsonseq work/alpr.geojsonseq --out pack/alpr_cameras.json
 
