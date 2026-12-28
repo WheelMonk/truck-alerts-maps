@@ -63,11 +63,10 @@ on:
   # Every state, once a month (the 3rd, early morning US time), so maps, roads and search stay fresh.
   schedule:
     - cron: "0 7 3 * *"
-  # Also runs when this file changes on a branch, so the pipeline is tested before it reaches main.
-  # Not for Dependabot's branches: they open several at once, and each run here publishes Virginia and
-  # takes the one waiting place in the pack-manifests queue, which cancels whatever was waiting there.
+  # Also runs when this file changes on a branch, so the pipeline is tested before it reaches main. It builds
+  # Virginia and publishes nothing: a branch can be older than main and not know every file in a pack.
   push:
-    branches-ignore: [main, "dependabot/**"]
+    branches-ignore: [main]
     paths: [".github/workflows/map-packs.yml", "states.json", "scripts/**"]
 
 permissions:
@@ -76,9 +75,10 @@ permissions:
 # One shared queue for every workflow that rewrites the <slug>.json pack manifests,
 # so two of them never patch the same manifest at once. GitHub keeps one run going
 # and one waiting per group: a third run cancels the waiting one (re-run it by hand).
+# Branch tries publish nothing, so they stay out of the queue.
 concurrency:
-  group: pack-manifests
-  cancel-in-progress: false
+  group: ${{ github.event_name == 'push' && format('map-packs-{0}', github.ref) || 'pack-manifests' }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
   plan:
@@ -143,6 +143,18 @@ jobs:
           gh release download -R protomaps/go-pmtiles -p '*Linux_x86_64.tar.gz' -D /tmp/pmt
           tar -xzf /tmp/pmt/*.tar.gz -C /tmp/pmt
           sudo install /tmp/pmt/pmtiles /usr/local/bin/pmtiles
+
+      - name: Read the published pack
+        run: |
+          # What the state has now: its routing, and files other workflows made. "Not published yet" and "couldn't
+          # read it" must stay apart: guessing "not yet" would take files or cross-state directions out of the pack.
+          mkdir -p /tmp/oldm
+          CODE=$(curl -sSL --retry 6 --retry-delay 20 --retry-all-errors -o "/tmp/oldm/$REGION.json" -w '%{http_code}' \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/pack-$REGION/$REGION.json" || true)
+          if [ "$CODE" = 404 ]; then rm -f "/tmp/oldm/$REGION.json"; echo "No pack published for this state yet."
+          elif [ "$CODE" != 200 ] || ! jq -e '.files | length > 0' "/tmp/oldm/$REGION.json" >/dev/null; then
+            echo "Couldn't read the published pack's file list (HTTP $CODE)."; exit 1
+          else jq -r '"Published: \(.built), routing \(.routing_build // "this state only"), \(.files | length) files"' "/tmp/oldm/$REGION.json"; fi
 
       - name: Download OpenStreetMap extract
         run: |
@@ -323,8 +335,6 @@ jobs:
           # A state that has its piece of the nationwide graph keeps it: the run for all states replaces every
           # piece at once, so pieces always fit together. In that run (national) the routing job replaces the
           # old routing after this, so it's kept for now too. Otherwise the state gets a graph of its own.
-          rm -rf /tmp/oldm && mkdir -p /tmp/oldm
-          gh release download "pack-$REGION" -p "$REGION.json" -D /tmp/oldm 2>/dev/null || true
           OLD="/tmp/oldm/$REGION.json"
           if [ -f "$OLD" ] && jq -e '.files[] | select(.path == "valhalla_tiles.tar")' "$OLD" >/dev/null \
              && { jq -e '.routing_build' "$OLD" >/dev/null || [ "$ROUTING" = national ]; }; then
@@ -386,12 +396,21 @@ jobs:
             FILES=$(echo "$FILES" | jq -c --slurpfile o /tmp/keep-routing.json '. + [$o[0].files[] | select(.path == "valhalla_tiles.tar")]')
             RB=$(jq -c 'if .routing_build then {routing_build} else {} end' /tmp/keep-routing.json)
           fi
+          # Anything else the published pack has and this build didn't make stays as it is (its files are still in
+          # the release): a failed step above, or a file this version of the workflow doesn't know.
+          OLD="/tmp/oldm/$REGION.json"
+          if [ -f "$OLD" ]; then
+            KEPT=$(jq -c --argjson new "$FILES" '[.files[] | select(.path as $p | $new | all(.path != $p))]' "$OLD")
+            echo "Kept from the published pack: $(echo "$KEPT" | jq -r 'map(.path) | join(", ")')"
+            FILES=$(echo "$FILES" | jq -c --argjson k "$KEPT" '. + $k')
+          fi
           COV=$(cat /tmp/keep-coverage.json 2>/dev/null || echo '{}')
           jq --argjson files "$FILES" --argjson rb "$RB" --argjson cov "$COV" '. + {files: $files, bytes: ($files | map(.size) | add)} + $rb + $cov' /tmp/pack.json > "out/$REGION.json"
           cat "out/$REGION.json"
           ls -lh out
 
       - name: Publish release
+        if: github.event_name != 'push'
         run: |
           TAG="pack-$REGION"
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Map: $NAME" \
@@ -519,8 +538,13 @@ jobs:
             echo "$REGION: $((SIZE >> 20)) MB"
             if [ "$ROUTING" = test ]; then rm "$F"; continue; fi
             rm -rf "$W/m" "$W/out" && mkdir -p "$W/m" "$W/out"
-            if ! gh release download "$TAG" -p "$REGION.json" -D "$W/m" 2>/dev/null; then
-              echo "$REGION: no map pack published, skipped"; rm "$F"; continue
+            # Several tries: a state left out here can't join the others until the next run.
+            for TRY in 1 2 3 4; do
+              gh release download "$TAG" -p "$REGION.json" -D "$W/m" --clobber && break
+              sleep $((TRY * 15))
+            done
+            if [ ! -f "$W/m/$REGION.json" ]; then
+              echo "::warning::$REGION: couldn't read its map pack, so it keeps its older routing"; rm "$F"; continue
             fi
             BASE="$REGION-routing-$BUILD.tar"
             if [ "$SIZE" -gt "$PART_BYTES" ]; then split -b "$PART_BYTES" -d -a 2 "$F" "$W/out/$BASE.part"; else mv "$F" "$W/out/$BASE"; fi
