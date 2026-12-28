@@ -39,6 +39,8 @@ name: Map packs
 #   sky_view.bin        - how much of the sky trees and hills block over each road, for the app's Starlink forecast
 #                         (Meta / WRI tree heights; scripts/build_sky_view.py). Built only by sky-view.yml; a map build
 #                         keeps the published file.
+#   speed_limits.bin    - speed limits for roads where OpenStreetMap has none (FHWA HPMS; scripts/build_speed_limits.py).
+#                         Built only by speed-limits.yml; a map build keeps the published file.
 #   business_hours.sqlite - opening hours of named places (OpenStreetMap + chains' store pages; scripts/build_hours.py).
 #                         Built weekly by business-hours.yml; a map build keeps the published file.
 #   assets.zip          - fonts and map icons (Protomaps basemaps-assets) plus pack.json
@@ -320,6 +322,16 @@ jobs:
             echo "No sky view published for this state yet."
           fi
 
+      - name: Speed limits (kept from the published pack)
+        continue-on-error: true
+        run: |
+          # Made by the Speed limits workflow, not here; keep it so this build doesn't drop it.
+          if gh release download "pack-$REGION" -p "$REGION-speed-limits.bin" -D /tmp/oldspeed 2>/dev/null; then
+            cp "/tmp/oldspeed/$REGION-speed-limits.bin" pack/speed_limits.bin
+          else
+            echo "No extra speed limits published for this state yet."
+          fi
+
       - name: Business hours (kept from the published pack)
         continue-on-error: true
         run: |
@@ -375,7 +387,7 @@ jobs:
 
           # Split anything over the part size, and describe it all in the manifest.
           FILES='[]'
-          for f in map.pmtiles valhalla_tiles.tar search.sqlite crash_hotspots.json alpr_cameras.json cell_coverage.bin 5g_sites.json radio_frequencies.json.gz elevation.zip public_land_trails.json.gz public_land.pmtiles flood_zones.pmtiles sky_view.bin business_hours.sqlite assets.zip; do
+          for f in map.pmtiles valhalla_tiles.tar search.sqlite crash_hotspots.json alpr_cameras.json cell_coverage.bin 5g_sites.json radio_frequencies.json.gz elevation.zip public_land_trails.json.gz public_land.pmtiles flood_zones.pmtiles sky_view.bin speed_limits.bin business_hours.sqlite assets.zip; do
             [ -f "pack/$f" ] || continue
             SIZE=$(stat -c %s "pack/$f"); SHA=$(sha256sum "pack/$f" | cut -d' ' -f1)
             BASE="$REGION-${f//_/-}"

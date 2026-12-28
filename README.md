@@ -98,6 +98,15 @@ the horizon (Starlink's 110 degree field of view for the Standard and Mini). `sc
 in it. Built by the **Sky view** workflow (Actions → Sky view → Run workflow), started by hand about once a year; map builds keep the
 file. No key needed. Test: `python3 scripts/test_build_sky_view.py`.
 
+`speed_limits.bin` holds speed limits for roads where OpenStreetMap has none. OpenStreetMap's own limits are in the routing
+tiles; they cover nearly every interstate but only about half of the main highways. The extra ones are the limits the states
+report to the Federal Highway Administration with their road inventory (the
+[Highway Performance Monitoring System](https://data.transportation.gov/d/42um-tgh5), the same data the crash hotspots use).
+`scripts/build_speed_limits.py` lays those road lines over the roads in the state's routing tiles, and first checks them where
+OpenStreetMap does have a limit: a class of roads is only used in a state when at least 80% of those miles agree. Limits are
+kept by OpenStreetMap way id. Built by the **Speed limits** workflow (Actions → Speed limits → Run workflow), started by hand
+about once a year when a new HPMS comes out; map builds keep the file. No key needed. Test: `python3 scripts/test_build_speed_limits.py`.
+
 `business_hours.sqlite` holds the opening hours of named places (gas stations, restaurants, stores, banks and so on) with
 each place's time zone. Hours come from OpenStreetMap's `opening_hours` tags and from [All The Places](https://www.alltheplaces.xyz),
 which reads the chains' own store pages about weekly. The newest hours win. When nothing says which are newer, a place counts
@@ -142,6 +151,7 @@ Fonts: Noto Sans (SIL Open Font License).
 Crash data: NHTSA Fatality Analysis Reporting System (public domain, US government work);
 Virginia Department of Transportation crash data.
 Cell coverage: FCC National Broadband Map (public domain, US government work); carriers' own filings, not drive tests.
+Extra speed limits: FHWA Highway Performance Monitoring System (public domain, US government work), as reported by the states; posted signs come first.
 Elevation: Terrain Tiles on AWS Open Data (Mapzen), from SRTM and USGS 3DEP (public domain, US government work).
 Radio frequencies: FCC Universal Licensing System (public domain, US government work); licensees' own filings.
 Business hours: © OpenStreetMap contributors (ODbL) and All The Places (CC0).

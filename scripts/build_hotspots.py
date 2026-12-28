@@ -186,27 +186,32 @@ def national_miles():
         return sum(pool.map(one, FIPS))
 
 
+def fetch_rows(code, cache, where, select):
+    """Downloads a state's HPMS rows into cache, one JSON object a line, unless it's there already."""
+    if os.path.exists(cache):
+        return
+    where = f"{where} AND stateid = {code}"
+    counts = {r["f_system"]: int(r["n"]) for r in hpms(select="f_system, count(*) as n", where=where, group="f_system")}
+    with gzip.open(cache + ".tmp", "wt") as f:
+        for cls, n in sorted(counts.items()):
+            # Every query reads the whole table, so a few big ones; split by row number, since sorting is slow.
+            parts, got = math.ceil(n / PAGE), 0
+            for i in range(parts):
+                rows = hpms(select=select, where=f"{where} AND f_system = {cls} AND shapeid % {parts} = {i}", limit=n + 1)
+                got += len(rows)
+                f.writelines(json.dumps(r) + "\n" for r in rows)
+            if got != n:
+                raise ValueError(f"got {got} of {n} road sections of class {cls}")
+    os.replace(cache + ".tmp", cache)
+    log(f"  HPMS {FIPS[code][0]}: {sum(counts.values())} sections downloaded")
+
+
 def fetch_sections(code, work):
     """A state's road sections with traffic, as raw rows (cached)."""
     cache = os.path.join(work, f"hpms{HPMS_YEAR}-{code}.jsonl.gz")
-    if not os.path.exists(cache):
-        where = f"{HPMS_WHERE} AND stateid = {code}"
-        counts = {r["f_system"]: int(r["n"]) for r in hpms(select="f_system, count(*) as n", where=where, group="f_system")}
-        with gzip.open(cache + ".tmp", "wt") as f:
-            for cls, n in sorted(counts.items()):
-                # Every query reads the whole table, so a few big ones; split by row number, since sorting is slow.
-                parts, got = math.ceil(n / PAGE), 0
-                for i in range(parts):
-                    rows = hpms(
-                        select="route_id,begin_point,sectionlength,county_id,f_system,aadt,route_number,route_signing,"
-                               "route_qualifier,routename,simplify_preserve_topology(line, 0.0001) as line",
-                        where=f"{where} AND f_system = {cls} AND shapeid % {parts} = {i}", limit=n + 1)
-                    got += len(rows)
-                    f.writelines(json.dumps(r) + "\n" for r in rows)
-                if got != n:
-                    raise ValueError(f"got {got} of {n} road sections of class {cls}")
-        os.replace(cache + ".tmp", cache)
-        log(f"  HPMS {FIPS[code][0]}: {sum(counts.values())} sections downloaded")
+    fetch_rows(code, cache, HPMS_WHERE,
+               "route_id,begin_point,sectionlength,county_id,f_system,aadt,route_number,route_signing,"
+               "route_qualifier,routename,simplify_preserve_topology(line, 0.0001) as line")
     with gzip.open(cache, "rt") as f:
         return [json.loads(l) for l in f]
 

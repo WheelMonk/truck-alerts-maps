@@ -1,0 +1,109 @@
+name: Speed limits
+
+# Adds speed_limits.bin (limits for roads where OpenStreetMap has none) to each published state map pack, without
+# rebuilding the maps. Source: the limits the states report to FHWA with their road inventory (HPMS, public domain, no
+# key), matched to the roads in the state's own published routing tiles; see scripts/build_speed_limits.py.
+# HPMS comes out once a year (a new dataset id, in scripts/build_hotspots.py), so this runs only when started by hand
+# (Actions -> Speed limits -> Run workflow, with "all" or a list like "virginia,maryland"); map builds keep the file.
+#
+# Pushing a branch that changes this file or the script runs a test build of two states (no publishing).
+
+on:
+  workflow_dispatch:
+    inputs:
+      states:
+        description: "States: all, or slugs separated by commas"
+        default: all
+  push:
+    branches: ["claude/**"]
+    paths:
+      - .github/workflows/speed-limits.yml
+      - scripts/build_speed_limits.py
+      - scripts/test_build_speed_limits.py
+
+permissions:
+  contents: read
+
+# One shared queue for every workflow that rewrites the <slug>.json pack manifests,
+# so two of them never patch the same manifest at once. GitHub keeps one run going
+# and one waiting per group: a third run cancels the waiting one (re-run it by hand).
+# Test builds publish nothing, so they stay out of that queue.
+concurrency:
+  group: ${{ github.event_name == 'push' && 'speed-limits-test' || 'pack-manifests' }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - id: pick
+        env:
+          WANT: ${{ github.event_name == 'push' && 'virginia,mississippi' || inputs.states || 'all' }}
+        run: |
+          if [ "$WANT" = all ]; then
+            M=$(jq -c '[.states[] | {slug}]' states.json)
+          else
+            M=$(jq -c --arg w "$WANT" '($w | gsub(" "; "") | split(",")) as $s | [.states[] | select(.slug as $x | $s | index($x)) | {slug}]' states.json)
+          fi
+          test "$(echo "$M" | jq length)" -gt 0 || { echo "No states matched '$WANT'"; exit 1; }
+          echo "matrix={\"state\":$M}" >> "$GITHUB_OUTPUT"
+
+  build:
+    permissions:
+      contents: write
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 3 # the HPMS server answers 503 when many jobs ask at once
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REGION: ${{ matrix.state.slug }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Build the speed limits file
+        run: |
+          set -o pipefail
+          python3 -m venv /tmp/venv && /tmp/venv/bin/pip install -q numpy==2.3.5 shapely==2.1.2
+          /tmp/venv/bin/python scripts/test_build_speed_limits.py
+          mkdir -p work
+          gh release download "pack-$REGION" -p "$REGION.json" -D work
+          # The routing tiles the app uses now, whatever this build of them is called.
+          jq -r '.files[] | select(.path == "valhalla_tiles.tar") | .parts[]' "work/$REGION.json" > work/parts.txt
+          test -s work/parts.txt
+          while read -r p; do
+            gh release download "pack-$REGION" -p "$p" -O - >> work/routing.tar
+          done < work/parts.txt
+          /tmp/venv/bin/python scripts/build_speed_limits.py --state "$REGION" --routing work/routing.tar \
+            --out work/speed_limits.bin --work work | tee work/log.txt
+          { echo "### $REGION"; echo '```'; cat work/log.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: github.event_name == 'push'
+        with:
+          name: speed-limits-${{ matrix.state.slug }}
+          path: work/speed_limits.bin
+          retention-days: 2
+
+      - name: Add it to the published map pack
+        if: github.event_name != 'push'
+        run: |
+          f=work/speed_limits.bin; TAG="pack-$REGION"; ASSET="$REGION-speed-limits.bin"
+          mkdir -p /tmp/m
+          gh release download "$TAG" -p "$REGION.json" -D /tmp/m
+          SIZE=$(stat -c %s "$f"); SHA=$(sha256sum "$f" | cut -d' ' -f1)
+          cp "$f" "/tmp/$ASSET"
+          gh release upload "$TAG" "/tmp/$ASSET" --clobber
+          # Then the manifest, so a phone never sees a checksum for a file that isn't there yet.
+          jq --arg p speed_limits.bin --argjson s "$SIZE" --arg h "$SHA" --arg a "$ASSET" \
+            '.files = ([.files[] | select(.path != $p)] + [{path: $p, size: $s, sha256: $h, parts: [$a], unzip: false}])
+             | .bytes = (.files | map(.size) | add) | .speed_limits_built = (now | todate)' \
+            "/tmp/m/$REGION.json" > "/tmp/$REGION.json"
+          gh release upload "$TAG" "/tmp/$REGION.json" --clobber
+          echo "$REGION: speed limits published ($SIZE bytes)"
