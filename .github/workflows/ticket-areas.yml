@@ -6,12 +6,13 @@ name: Ticket areas
 #   ticket-areas-<state>.json.gz   the areas and their outlines, one small file per state
 #   ticket-areas-index.json        the data year and counts per state
 # Only states that publish real counts by police department are covered: Virginia, New York,
-# Texas, Missouri, Connecticut, California, Massachusetts, Maryland and Rhode Island so far.
-# Phones download the files of the states they have maps for.
+# Texas, Missouri, Connecticut, California, Massachusetts, Maryland, Rhode Island and Illinois
+# so far. Phones download the files of the states they have maps for.
 #
 # The newest year is picked up by itself except for three states, which put each report at a new address:
 # change VA_YEAR and VA_URL (Virginia, every autumn), TX_YEAR and TX_URL (Texas, every spring) and RI_YEAR and RI_URL
-# (Rhode Island, now and then) in the script, then this runs. The figures behind every area, listed or not,
+# (Rhode Island, now and then) in the script, then this runs. Illinois's site refuses automated downloads: download its
+# report in a browser, run scripts/read_illinois_report.py on it and change IL_YEAR. The figures behind every area, listed or not,
 # are in the run's "ticket-areas-report" file.
 # Doesn't touch the map pack manifests, so it has its own queue.
 #
@@ -25,6 +26,7 @@ on:
     branches: ["main", "claude/**"]
     paths:
       - scripts/build_ticket_areas.py
+      - scripts/illinois-citations-*.csv
       - scripts/test_build_ticket_areas.py
       - .github/workflows/ticket-areas.yml
 
@@ -69,7 +71,7 @@ jobs:
             driven, one file per state. Counts from Virginia DCJS (Community Policing Act traffic stop data), the
             New York State DMV, the Texas Commission on Law Enforcement, the Missouri Attorney General, the Connecticut
             Racial Profiling Prohibition Project and CTData Collaborative, California DOJ OpenJustice, MassDOT, Maryland
-            GOCPP and UConn IMRP (Rhode Island); traffic from FHWA HPMS; outlines from the US Census Bureau.
+            GOCPP, UConn IMRP (Rhode Island) and Illinois DOT; traffic from FHWA HPMS; outlines from the US Census Bureau.
             State police tickets aren't counted. The app downloads its states' files by itself.
         run: |
           gh release view ticket-areas >/dev/null 2>&1 || gh release create ticket-areas --latest=false \
