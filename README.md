@@ -182,13 +182,18 @@ them on the route card, says a heads-up 2 miles before the city line and reminds
 
 **Heavy ticketing areas** (release `ticket-areas`, `ticket-areas-<state>.json.gz`): towns and counties whose own police
 write at least twice their state's average traffic tickets per mile driven, with US Census outlines. Only states that
-publish real counts by police department are covered, so far two: Virginia ([DCJS Community Policing Act traffic stop
-data](https://www.dcjs.virginia.gov/content/community-policing-reports); a stop that ended in a citation is one ticket)
-and New York ([State DMV, Traffic Tickets Issued](https://data.ny.gov/d/q4hy-kbtf)). They count differently, so an area is
-only compared with its own state. Miles driven come from the FHWA's [HPMS](https://data.transportation.gov/d/42um-tgh5),
-which has no counts for local streets. State police, campus, park and airport police aren't counted, and a place needs at
-least 500 tickets. Built by the **Ticket areas** workflow every February and November (`scripts/build_ticket_areas.py`,
-which needs Virginia's new address once a year; checks: `python3 scripts/test_build_ticket_areas.py`).
+publish real counts by police department are covered, so far six: Virginia ([DCJS Community Policing Act traffic stop
+data](https://www.dcjs.virginia.gov/content/community-policing-reports)), New York ([State DMV, Traffic Tickets
+Issued](https://data.ny.gov/d/q4hy-kbtf)), Texas ([TCOLE racial profiling
+reports](https://www.tcole.texas.gov/content/racial-profiling-reports)), Missouri ([Attorney General, Vehicle Stops
+Report](https://ago.mo.gov/get-help/vehicle-stops-report/)), Connecticut ([CTData, traffic
+stops](https://www.ctdata.org/connecticut-traffic-stops-data-download/)) and California ([DOJ OpenJustice, RIPA stop
+data](https://openjustice.doj.ca.gov/data), a year behind the others). New York counts tickets, the others stops that ended
+in one, so an area is only compared with its own state. Miles driven come from the FHWA's
+[HPMS](https://data.transportation.gov/d/42um-tgh5), which has no counts for local streets. State police, campus, park and
+airport police aren't counted, and a place needs at least 500 tickets. Built by the **Ticket areas** workflow every February
+and November (`scripts/build_ticket_areas.py`, which needs Virginia's and Texas's new addresses once a year; checks:
+`python3 scripts/test_build_ticket_areas.py`).
 
 **Fuel prices** (release `fuel-prices`, `fuel-prices.json`): this week's average pump price per state for regular, midgrade
 and premium gasoline and diesel, from the US Energy Information Administration's Gasoline and Diesel Fuel Update (public
