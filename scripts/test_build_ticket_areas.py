@@ -113,6 +113,42 @@ for name, want in {"VENTURA PD": ("place", "San Buenaventura (Ventura)"), "KERN 
                    "KERN HIGH SCHOOL DIST PD": None, "SAN DIEGO HARBOR PD": None}.items():
     assert b.california_agency(name) == want, (name, b.california_agency(name))
 
+# ---- Massachusetts: rows of agency, citation type and count
+ma = "".join(f"<row><_x005B_A>{a}</_x005B_A><_x005B_T>{t}</_x005B_T><_x005B_N>{n}</_x005B_N></row>" for a, t, n in (
+    ("Abington Police Dept. (PD_ABI)", "Civil", 522), ("Abington Police Dept. (PD_ABI)", "Criminal", 345),
+    ("Abington Police Dept. (PD_ABI)", "Warning", 585), ("Boston Police Area A (PD_665)", "Civil", 2),
+    ("Boston Police District E-5 (PD_BPE)", "Civil", 3), ("N. Attleboro Police Dept. (PD_NAT)", "Civil", 4), ("W. Boylston Police Dept. (PD_WBO)", "Civil", 5),
+    ("MBTA Police Dept. (PD_MBT)", "Civil", 6), ("State Police Troop D-3 (PD_SD3)", "Civil", 7), ("BOSTON COLLEGE PD (PD_BOC)", "Civil", 8)))
+assert b.massachusetts_agencies(ma) == [b.Agency("cousub", n, None, t) for n, t in (
+    ("Abington", 867), ("Boston", 5), ("North Attleborough", 4), ("West Boylston", 5))], b.massachusetts_agencies(ma)
+
+# ---- Maryland: a packed table, where "R" marks values repeated from the row above
+answer = {"results": [{"result": {"data": {"dsr": {"DS": [{"ValueDicts": {"D0": ["Bel Air Police Department", "Hidden Police Department", "Same Police Department"]},
+    "PH": [{"DM0": [{"S": [{"N": "G0", "DN": "D0"}, {"N": "M0"}], "C": [0, "183L"]}, {"C": [1, "'<5'"]}, {"C": [2, "7L"]}, {"C": [0], "R": 2}]}]}]}}}}]}
+assert b.maryland_rows(answer) == [("Bel Air Police Department", 183), ("Hidden Police Department", 0), ("Same Police Department", 7),
+                                   ("Bel Air Police Department", 7)], b.maryland_rows(answer)
+for name, want in {"Baltimore Police Department": ("place", "Baltimore"), "Baltimore County Police Department": ("county", "Baltimore"),
+                   "Prince George's County Sheriff's Office": ("county", "Prince George's"), "University Park Police Department": ("place", "University Park"),
+                   "Riverdale Park Police Department": ("place", "Riverdale Park"),
+                   "Pittsville Police Depatment": ("place", "Pittsville"), "Baltimore City Sheriff's Office": None, "University of Maryland Police": None,
+                   "Maryland State Police": None, "Maryland Transportation Authority Police": None, "Ocean Pines Police Department": None,
+                   "National Capital Park Police Montgomery County": None, "Towson University Police": None}.items():
+    assert b.maryland_agency(name) == want, (name, b.maryland_agency(name))
+
+# ---- Rhode Island: the report's table, after its line in the contents
+ri = """Table B.3: Outcome of Stop (Sorted Alphabetically)
+Table B.4: Number of Searches
+Table B.3: Outcome of Stop (Sorted Alphabetically)
+    Department Name          N        Citation       Warning
+State of Rhode Island     205,974      37.0%          56.1%
+Central Falls              2,028       41.7%          54.7%
+RISP - Hope Valley          8,677      62.8%          34.0%
+Univ Of Rhode Island        1,049      74.2%          20.6%
+Foster                       902       71.3%          28.4%
+Table B.4: Number of Searches (Sorted Alphabetically)
+"""
+assert b.rhode_island_agencies(ri) == [b.Agency("cousub", "Central Falls", None, 846), b.Agency("cousub", "Foster", None, 643)]
+
 # ---- outlines and rating: a county with a town in it, and a second town of the same name elsewhere
 rec = {"STATEFP": "36"}
 layers = {"county": [({**rec, "NAME": "Orange", "LSAD": "06"}, box(0, 40, 1)), ({**rec, "NAME": "Warren", "LSAD": "06"}, box(2, 40, 1))],
@@ -125,6 +161,10 @@ assert out.find(b.Agency("cousub", "Chester", "Warren", 1))[2].bounds[0] == 2.2
 assert out.find(b.Agency("cousub", "Chester", None, 1)) is None  # two of them: don't guess
 assert out.find(b.Agency("place", "Chester", "Orange", 1))[2].bounds[0] == 0.4
 assert out.find(b.Agency("place", "Ladue", None, 1))[2].bounds[0] == 2.7  # not La Due
+
+cities = [({"STATEFP": "25", "NAME": n, "LSAD": "25", "NAMELSADCO": "Barnstable County"}, box(1, 1, 1)) for n in ("Barnstable Town", "Lowell")]
+new_england = b.Outlines("25", {"county": [], "place": [], "cousub": cities})
+assert [new_england.find(b.Agency("cousub", n, None, 1))[1] for n in ("Barnstable", "Lowell")] == ["Barnstable", "Lowell"]
 
 
 def road(lon, lat, daily):
