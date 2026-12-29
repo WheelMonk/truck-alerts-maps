@@ -2,28 +2,49 @@ Our fixes for MapLibre's 3D terrain branch at 48d173f, Vulkan renderer.
 1. Crash (SIGSEGV on the render thread): with terrain on but no height tile loaded yet, labels sampled the terrain
    depth texture before it had an image. They now get the far-plane placeholder until it's drawn, and a drawable
    whose texture has no image is left out of the frame. Very likely the open crash in the branch's TERRAIN.md.
-2. While the map moves over terrain, the framebuffer, render pass and depth image of a drape tile were destroyed
-   although frames still in use refer to them. That now waits for those frames.
+2. While the map moves over terrain, the framebuffer and depth image of a drape tile were destroyed although frames
+   still in use refer to them. That now waits for those frames.
 3. The texture list of a drawable that the frame being recorded had already bound was rewritten. It now gets a new one.
-4. A height tile that loads again hands its old graphics to the render thread, as a deleted one already did.
+4. Every drape tile had a render pass of its own, and pipelines are kept per render pass for good, so memory grew for
+   as long as the map moved. Targets with the same formats now share one render pass.
+5. A height tile that loads again hands its old graphics to the render thread, as a deleted one already did.
 Vulkan allows neither 2 nor 3, and the driver may crash or drop the map, which may be what
 https://github.com/maplibre/maplibre-native/issues/5214 shows.
 
 diff --git a/include/mln/vulkan/context.hpp b/include/mln/vulkan/context.hpp
-index a88801a..1cfc3dd 100644
+index a88801a..c356564 100644
 --- a/include/mln/vulkan/context.hpp
 +++ b/include/mln/vulkan/context.hpp
-@@ -167,6 +167,8 @@ public:
+@@ -15,6 +15,7 @@
+ #include <mln/vulkan/descriptor_set.hpp>
+ #include <mln/util/util.hpp>
+ 
++#include <map>
+ #include <memory>
+ #include <optional>
+ #include <unordered_map>
+@@ -166,7 +167,16 @@ public:
+     // creates become cheap lookups.
      vk::PipelineCache getPipelineCache();
  
++    /// The one render pass for all offscreen targets with these attachment formats; empty until the first
++    /// target creates it. Pipelines are kept per render pass for good, so a render pass of its own for each
++    /// terrain drape target would add a set of pipelines per target and never free them.
++    vk::UniqueRenderPass& getOffscreenRenderPass(vk::Format color, vk::Format depth) {
++        return offscreenRenderPasses[{color, depth}];
++    }
++
      uint8_t getCurrentFrameResourceIndex() const { return frameResourceIndex; }
 +    /// Goes up with every frame begun, unlike the index above, which comes around again.
 +    uint64_t getFrameNumber() const { return frameNumber; }
      vk::UniqueCommandBuffer& getCommandBuffer() { return frameResources[frameResourceIndex].commandBuffer; }
      void enqueueDeletion(DeletionTask&& function);
      void submitOneTimeCommand(const std::function<void(const vk::UniqueCommandBuffer&)>& function);
-@@ -220,6 +222,7 @@ private:
+@@ -218,8 +228,10 @@ private:
+     vk::UniquePipelineLayout generalPipelineLayout;
+     vk::UniquePipelineLayout pushConstantPipelineLayout;
      vk::UniquePipelineCache pipelineCache;
++    std::map<std::pair<vk::Format, vk::Format>, vk::UniqueRenderPass> offscreenRenderPasses;
  
      uint8_t frameResourceIndex = 0;
 +    uint64_t frameNumber = 1;
@@ -54,6 +75,19 @@ index df4aaa5..62c63b3 100644
  };
  
  class UniformDescriptorSet : public DescriptorSet {
+diff --git a/include/mln/vulkan/renderable_resource.hpp b/include/mln/vulkan/renderable_resource.hpp
+index 5c3521a..97d727d 100644
+--- a/include/mln/vulkan/renderable_resource.hpp
++++ b/include/mln/vulkan/renderable_resource.hpp
+@@ -25,7 +25,7 @@ public:
+     }
+ 
+     const vk::Extent2D& getExtent() const { return extent; }
+-    const vk::UniqueRenderPass& getRenderPass() const { return renderPass; }
++    virtual const vk::UniqueRenderPass& getRenderPass() const { return renderPass; }
+     virtual const vk::UniqueFramebuffer& getFramebuffer() const = 0;
+     virtual float getRotation() const { return 0.0f; }
+ 
 diff --git a/include/mln/vulkan/texture2d.hpp b/include/mln/vulkan/texture2d.hpp
 index df0954e..c2dd155 100644
 --- a/include/mln/vulkan/texture2d.hpp
@@ -184,10 +218,10 @@ index ccbe4f2..ba1504d 100644
      impl->uniformBuffers.bindDescriptorSets(encoder);
  
 diff --git a/src/mln/vulkan/offscreen_texture.cpp b/src/mln/vulkan/offscreen_texture.cpp
-index f24395f..b7df72c 100644
+index f24395f..1ad1b2e 100644
 --- a/src/mln/vulkan/offscreen_texture.cpp
 +++ b/src/mln/vulkan/offscreen_texture.cpp
-@@ -40,9 +40,18 @@ public:
+@@ -40,9 +40,16 @@ public:
      }
  
      ~OffscreenTextureResource() noexcept override {
@@ -198,14 +232,58 @@ index f24395f..b7df72c 100644
 +        // terrain drape targets are dropped and resized while the map moves.
 +        backend.getContext<Context>().enqueueDeletion(
 +            [oldFramebuffer = framebuffer.release(),
-+             oldRenderPass = renderPass.release(),
 +             oldDepth = std::shared_ptr<ImageAllocation>(std::move(depthAllocation))](auto& context_) mutable {
 +                const auto& device = context_.getBackend().getDevice();
 +                const auto& dispatcher = context_.getBackend().getDispatcher();
 +                if (oldFramebuffer) device->destroyFramebuffer(oldFramebuffer, nullptr, dispatcher);
-+                if (oldRenderPass) device->destroyRenderPass(oldRenderPass, nullptr, dispatcher);
 +                oldDepth.reset();
 +            });
          colorTexture.reset();
  
          backend.getContext().renderingStats().numFrameBuffers--;
+@@ -164,12 +171,18 @@ public:
+         backend.getContext<Context>().enqueueDeletion([oldDepth](auto&) mutable { oldDepth.reset(); });
+     }
+ 
++    const vk::UniqueRenderPass& getRenderPass() const override { return *sharedRenderPass; }
++
+     void createRenderPass() {
+-        if (renderPass) return;
++        if (sharedRenderPass) return;
+ 
+         assert(colorTexture);
+         auto& texture = static_cast<Texture2D&>(*colorTexture);
+ 
++        sharedRenderPass = &backend.getContext<Context>().getOffscreenRenderPass(texture.getVulkanFormat(),
++                                                                                 depthFormat);
++        if (*sharedRenderPass) return;
++
+         const std::array<vk::AttachmentDescription, 2> attachments = {
+             vk::AttachmentDescription(vk::AttachmentDescriptionFlags())
+                 .setFormat(texture.getVulkanFormat())
+@@ -233,7 +246,7 @@ public:
+         const auto renderPassCreateInfo =
+             vk::RenderPassCreateInfo().setAttachments(attachments).setSubpasses(subpass).setDependencies(dependencies);
+ 
+-        renderPass = backend.getDevice()->createRenderPassUnique(
++        *sharedRenderPass = backend.getDevice()->createRenderPassUnique(
+             renderPassCreateInfo, nullptr, backend.getDispatcher());
+     }
+ 
+@@ -254,7 +267,7 @@ public:
+                                                                      depthAllocation->imageView.get()};
+ 
+         const auto framebufferCreateInfo = vk::FramebufferCreateInfo()
+-                                               .setRenderPass(renderPass.get())
++                                               .setRenderPass(sharedRenderPass->get())
+                                                .setAttachments(framebufferAttachments)
+                                                .setWidth(extent.width)
+                                                .setHeight(extent.height)
+@@ -273,6 +286,7 @@ private:
+     UniqueImageAllocation depthAllocation;
+     vk::Format depthFormat{vk::Format::eD32Sfloat};
+     vk::UniqueFramebuffer framebuffer;
++    vk::UniqueRenderPass* sharedRenderPass = nullptr; // the context's
+ };
+ 
+ OffscreenTexture::OffscreenTexture(Context& context,
