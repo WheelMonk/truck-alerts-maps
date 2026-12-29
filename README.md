@@ -118,6 +118,9 @@ Test: `python3 scripts/test_build_hours.py`.
 The same file lists the gas stations that sell ethanol-free gasoline (table `ethanol_free`), from OpenStreetMap's
 `fuel:ethanol_free` / `fuel:e0` tags and the chains' own pages. The biggest list, Pure-Gas.org, is CC BY-NC
 (no commercial use), so it isn't used.
+It also lists parking that is free and open to the public (table `free_parking`), from OpenStreetMap's `fee` and `access`
+tags. Only parking tagged with both counts, without any that charges at some hours, needs a permit or is set aside for a few
+kinds of drivers. Three in four mapped parking areas have neither tag, so one that isn't listed may still be free.
 
 **Work zones (live):** the **Work zones** workflow runs every hour. It reads every feed in USDOT's
 [WZDx Feed Registry](https://data.transportation.gov/d/69qe-yiui): the work zone feeds that state DOTs, toll roads
