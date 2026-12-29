@@ -98,7 +98,8 @@ the horizon (Starlink's 110 degree field of view for the Standard and Mini). `sc
 in it. Built by the **Sky view** workflow (Actions → Sky view → Run workflow), started by hand about once a year; map builds keep the
 file. No key needed. Test: `python3 scripts/test_build_sky_view.py`.
 
-`speed_limits.bin` holds speed limits for roads where OpenStreetMap has none. OpenStreetMap's own limits are in the routing
+`speed_limits.bin` holds speed limits for roads where OpenStreetMap has none, and for roads where the state reports another one
+(the app then keeps OpenStreetMap's and shows it in grey). OpenStreetMap's own limits are in the routing
 tiles; they cover nearly every interstate but only about half of the main highways. The extra ones are the limits the states
 report to the Federal Highway Administration with their road inventory (the
 [Highway Performance Monitoring System](https://data.transportation.gov/d/42um-tgh5), the same data the crash hotspots use).
