@@ -20,6 +20,8 @@ Tickets, one full calendar year, by the police department that wrote them (state
     its server. Stops that ended in a citation count; repair orders and warnings don't.
   * Rhode Island: UConn's yearly traffic stop report, a table with each department's stops and share cited (PDF).
     The reports run years late: 2022 is the newest.
+  * Illinois: IDOT's Traffic Stop Study, one page per department (PDFs, read once by read_illinois_report.py into the
+    illinois-citations table here). Stops that ended in a citation count.
 All but New York and Massachusetts count stops that ended in a ticket. The states' rules and habits differ, so an area is only ever
 compared with its own state.
 
@@ -645,9 +647,45 @@ def rhode_island(work):
             "url": "https://imrp.dpp.uconn.edu/publication/"}
 
 
+# ---------- Illinois ----------
+
+# The state's site refuses automated downloads, so a person downloads each year's report and read_illinois_report.py
+# turns it into the table next to this script. Check https://idot.illinois.gov once a year.
+IL_YEAR = 2023
+IL_NOT_LOCAL = re.compile(r"ILLINOIS |UNIVERSITY|COLLEGE|SCHOOL|PARK DISTRICT|FOREST PRESERVE|CONSERVATION|RAIL|AIRPORT|TRANSIT|METRA|"
+                          r"AMTRAK|INSTITUTE|HOSPITAL|MEDICAL|SECRETARY OF STATE|PORT DISTRICT|CAMPUS|TASK FORCE|RECLAMATION|NARCOTICS")
+IL_NAMES = {"SOUTH ROXANNA POLICE": ("place", "South Roxana"), "NORTH UTICA-UTICA POLICE": ("place", "North Utica")}
+
+
+def illinois_agency(name):
+    """(kind, place) of an Illinois department, or None."""
+    if name in IL_NAMES:
+        return IL_NAMES[name]
+    if IL_NOT_LOCAL.search(name):
+        return None
+    if m := re.fullmatch(r"(.+?) COUNTY (?:SHERIFF|POLICE).*", name):
+        return "county", m[1]
+    return "place", re.sub(r" (?:POLICE(?: DEPARTMENT)?|DEPT\. OF PUBLIC SAFETY|PUBLIC SAFETY.*)$", "", name)
+
+
+def illinois_agencies(rows):
+    """[Agency]. Departments with a ticket at 95% of their stops or more are left out: of those with
+    100 stops or more, 52 say so and 34 of them say 100%, against 18 between 80% and 95%, so they likely don't report the stops and warnings apart from tickets."""
+    return [Agency(*key, None, int(r["citations"])) for r in rows
+            if 0 < int(r["citations"] or 0) < 0.95 * int(r["stops"]) and (key := illinois_agency(r["department"]))]
+
+
+def illinois(work):
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), f"illinois-citations-{IL_YEAR}.csv"), newline="") as f:
+        agencies = illinois_agencies(csv.DictReader(f))
+    return {"year": IL_YEAR, "counts": "stops", "agencies": agencies,
+            "source": f"Illinois Department of Transportation, Traffic Stop Study, {IL_YEAR}", "url": "https://idot.illinois.gov/"}
+
+
 STATES = {"virginia": (51, virginia), "new-york": (36, new_york), "texas": (48, texas), "missouri": (29, missouri),
           "connecticut": (9, connecticut), "california": (6, california),
-          "massachusetts": (25, massachusetts), "maryland": (24, maryland), "rhode-island": (44, rhode_island)}
+          "massachusetts": (25, massachusetts), "maryland": (24, maryland), "rhode-island": (44, rhode_island),
+          "illinois": (17, illinois)}
 NEW_ENGLAND = ("25", "44")  # the cities are county subdivisions too, next to the towns
 
 

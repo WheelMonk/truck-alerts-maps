@@ -8,6 +8,7 @@ import tempfile
 import zipfile
 
 import build_ticket_areas as b
+import read_illinois_report as il
 
 
 def box(lon, lat, size):
@@ -148,6 +149,33 @@ Foster                       902       71.3%          28.4%
 Table B.4: Number of Searches (Sorted Alphabetically)
 """
 assert b.rhode_island_agencies(ri) == [b.Agency("cousub", "Central Falls", None, 846), b.Agency("cousub", "Foster", None, 643)]
+
+# ---- Illinois: the report's pages, then the table made from them
+page = """Summary of Traffic Stops for 2023 - {name}                    Benchmark: Crash-based*
+Panel: 1 Summary of Traffic Stops, Rates, and Rate Ratios with 95% Confidence Intervals. Total stops: {stops}. Total benchmark
+Panel: 3 Summary of Outcome of Stop - Number
+                            {warned}                 4 (80%)
+Written Warning
+                            [84% - 89%]                 [76% - 83%]
+                            1,812 (14%)                 1 (20%)
+Citation                                                                             0 [ NA ]
+                            [13% - 15%]                 [19% - 22%]
+Citation Ratio vs White
+\f"""
+pages = page.format(name="AURORA POLICE", stops="6,953", warned="5,136 (86%)") + \
+    "Summary of Traffic Stops for 2023 - ABINGDON POLICE - INCOMPLETE STOPS DATA SUBMITTED    Benchmark\nTotal stops: 40. Total\n"
+assert il.departments(pages, 2023) == {"AURORA POLICE": (6953, 1813), "ABINGDON POLICE": (40, None)}, il.departments(pages, 2023)
+try:
+    il.departments(page.format(name="AURORA POLICE", stops="6,954", warned="5,136 (86%)"), 2023)
+    raise SystemExit("outcomes that don't add up went through")
+except ValueError:
+    pass
+il_rows = [{"department": n, "stops": "100", "citations": c} for n, c in (
+    ("ABINGDON POLICE", ""), ("COOK COUNTY SHERIFF", "50"), ("COOK COUNTY FOREST PRESERVE POLICE", "10"), ("GLENCOE DEPT. OF PUBLIC SAFETY", "20"),
+    ("ILLINOIS STATE POLICE", "60"), ("MENDOTA POLICE", "100"), ("NORTH UTICA-UTICA POLICE", "20"), ("O'FALLON POLICE", "30"))]
+il_want = [b.Agency("county", "COOK", None, 50), b.Agency("place", "GLENCOE", None, 20), b.Agency("place", "North Utica", None, 20),
+           b.Agency("place", "O'FALLON", None, 30)]
+assert b.illinois_agencies(il_rows) == il_want, b.illinois_agencies(il_rows)
 
 # ---- outlines and rating: a county with a town in it, and a second town of the same name elsewhere
 rec = {"STATEFP": "36"}
