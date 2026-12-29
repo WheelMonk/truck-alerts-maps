@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Builds speed_limits.bin: speed limits for roads where OpenStreetMap has none, for the app's speed limit sign.
+"""Builds speed_limits.bin for the app's speed limit sign: limits for roads where OpenStreetMap has none, and the roads
+where the state reports another limit than OpenStreetMap has.
 
 The routing graph already has OpenStreetMap's limits (maxspeed), which cover nearly every interstate but only about half
 of the main highways and fewer of the smaller roads. The states report posted limits to the federal government with their
@@ -13,6 +14,9 @@ limits from sections of the same route, when both are known; that keeps an inter
 Check: the same matching runs on the roads OpenStreetMap does have a limit for, and compares. A road class (as the state
 reports it) is only used where at least MIN_AGREE of those miles agree, so a state that fills the field with guesses
 isn't trusted.
+
+Doubt: where a trusted class differs from OpenStreetMap's limit, the state's figure goes in the file too. The app keeps
+showing OpenStreetMap's, in grey instead of black.
 
 File format (big-endian; the app's SpeedLimitFile reads it):
     b"SPDLIM1\\n"
@@ -49,6 +53,7 @@ MIN_AGREE = 0.80     # share of miles where OpenStreetMap has the same limit
 MIN_CHECK_MI = 5     # fewer miles to compare than this: use the state's figure for all classes
 MIN_SHARE = 0.7      # a road's one limit must cover this much of it
 CLASSES = 7          # Valhalla road classes used: 0 motorway ... 5 unclassified, 6 residential
+MIN_DIFFER_M = 200   # a road is only in doubt when the two differ on at least this much of it, or on half of it
 MIXED = 0x800000
 MAGIC = b"SPDLIM1\n"
 
@@ -264,12 +269,15 @@ def trusted(agree):
 
 
 def way_limits(roads, limits, smp, best, use):
-    """{way id: mph, or [(lat, lon, mph)] where it changes} for roads without a limit in OpenStreetMap."""
+    """{way id: mph, or [(lat, lon, mph)] where it changes} for roads without a limit in OpenStreetMap,
+    and for roads where it differs from OpenStreetMap's (0 where they agree)."""
     _, _, _, M, W, G = smp
     mph = np.array([l.mph if l.cls in use else 0 for l in limits] + [0])[best]
-    free = np.array([r.mph == 0 for r in roads])[W]
+    osm = np.array([osm_mph(r.mph) for r in roads])[W]
+    mph = np.where(mph == osm, 0, mph)
     way = np.array([r.way for r in roads])[W]
-    idx = np.flatnonzero(free)
+    idx = np.flatnonzero(mph > 0)
+    idx = np.flatnonzero(np.isin(way, way[idx]))
     idx = idx[np.argsort(way[idx], kind="stable")]
     out = {}
     if not len(idx):
@@ -278,6 +286,9 @@ def way_limits(roads, limits, smp, best, use):
         v, m = mph[part], M[part]
         got = set(v[v > 0].tolist())
         if not got:
+            continue
+        # Where one limit ends and the next starts, the two sources are often a few meters apart: that's no doubt.
+        if (osm[part] > 0).all() and m[v > 0].sum() < min(MIN_DIFFER_M, m.sum() / 2):
             continue
         if len(got) == 1 and m[v > 0].sum() >= MIN_SHARE * m.sum():
             out[int(way[part[0]])] = got.pop()
@@ -328,13 +339,17 @@ def main():
     write(ways, a.out)
     M, W = smp[3] / 1609.344, smp[4]
     cls = np.array([r.cls for r in roads])[W]
-    has = np.array([r.mph > 0 for r in roads])[W]
-    fed = ~has & (np.array([l.mph if l.cls in use else 0 for l in limits] + [0])[best] > 0)
+    osm = np.array([osm_mph(r.mph) for r in roads])[W]
+    has = osm > 0
+    fed_mph = np.array([l.mph if l.cls in use else 0 for l in limits] + [0])[best]
+    fed = ~has & (fed_mph > 0)
     for c, name in enumerate(("motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential")):
         t = M[cls == c].sum()
         if t:
             print(f"{name:12s} {t:7.0f} mi: {100 * M[has & (cls == c)].sum() / t:3.0f}% had a limit, "
                   f"{100 * M[(has | fed) & (cls == c)].sum() / t:3.0f}% now")
+    off = has & (fed_mph > 0) & (fed_mph != osm)
+    print(f"{M[off].sum():.0f} mi where OpenStreetMap has another limit than a trusted class, of {M[has & (fed_mph > 0)].sum():.0f} compared")
     print(f"{len(ways)} roads, {sum(isinstance(v, list) for v in ways.values())} of them with changing limits, "
           f"{os.path.getsize(a.out)} bytes")
 

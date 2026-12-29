@@ -1,6 +1,6 @@
 name: Speed limits
 
-# Adds speed_limits.bin (limits for roads where OpenStreetMap has none) to each published state map pack, without
+# Adds speed_limits.bin (limits for roads where OpenStreetMap has none or another one) to each published state map pack, without
 # rebuilding the maps. Source: the limits the states report to FHWA with their road inventory (HPMS, public domain, no
 # key), matched to the roads in the state's own published routing tiles; see scripts/build_speed_limits.py.
 # HPMS comes out once a year (a new dataset id, in scripts/build_hotspots.py), so this runs only when started by hand

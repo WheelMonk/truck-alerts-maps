@@ -26,11 +26,14 @@ assert b.ref_keys({"I 64", "KY 206", "US 60 Business", "FM 1960", "SR-7"}) == {(
 assert b.ref_keys({"Old Mill Road"}) == set()
 assert [b.osm_mph(k) for k in (0, 56, 88, 89, 105, 113, 255)] == [0, 35, 55, 55, 65, 70, 0]
 
-# A road beside its HPMS line gets the limit; one that OpenStreetMap has a limit for is left alone.
+# A road beside its HPMS line gets the limit.
 road = Road(1, 3, 0, {"KY 206"}, line(0, 0, 2000, 0))
 fed = Limit(55, 4, ("ST", 206), line(0, 10, 2000, 10))
 assert limits_for([road], [fed]) == {1: 55}
-assert limits_for([road._replace(mph=72)], [fed]) == {}
+# One that OpenStreetMap has a limit for is in the file only when the state says something else.
+assert limits_for([road._replace(mph=89)], [fed]) == {}
+assert limits_for([road._replace(mph=72)], [fed]) == {1: 55}
+assert limits_for([road._replace(mph=72)], [fed], use=(1, 2, 3)) == {}
 # A cross street, a road 60 m away and a road with another number don't get it.
 assert limits_for([Road(2, 5, 0, set(), line(1000, -500, 1000, 500))], [fed]) == {}
 assert limits_for([Road(2, 5, 0, set(), line(0, 80, 2000, 80))], [fed]) == {}
@@ -53,6 +56,10 @@ a, c = Limit(55, 4, ("ST", 206), line(0, 5, 1000, 5)), Limit(35, 4, ("ST", 206),
 got = limits_for([road], [a, c])[1]
 assert {m for _, _, m in got} == {55, 35} and all((m == 55) == (lo < LON + 1000 * M_LON) for _, lo, m in got)
 assert {m for _, _, m in limits_for([road], [a])[1]} == {55, 0}
+# ... and where they agree on part of it, only the rest is in doubt. A short stretch at the end isn't.
+assert {m for _, _, m in limits_for([road._replace(mph=89)], [a, c])[1]} == {0, 35}
+a, c = Limit(55, 4, ("ST", 206), line(0, 5, 1900, 5)), Limit(35, 4, ("ST", 206), line(1900, 5, 2000, 5))
+assert limits_for([road._replace(mph=89)], [a, c]) == {}
 
 # Trust: by class with enough miles, else by the whole state.
 assert b.trusted({1: [99, 100], 3: [70, 100], 4: [90, 100], 6: [0, 1]}) == {1, 4, 6}
