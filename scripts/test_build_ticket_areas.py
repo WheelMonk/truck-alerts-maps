@@ -70,6 +70,7 @@ for name, want in {"COLLEGE STATION POLICE DEPT. ": "College Station", "UNIVERSI
                    "PORT ARTHUR POLICE DEPT.": "Port Arthur", "HIGHLAND PARK D.P.S.": "Highland Park", "TOWN OF CROSS ROADS POLICE DEPT.": "Cross Roads",
                    "CARRIZO SPRINGS MARSHALL'S OFFICE": "Carrizo Springs", "WEST UNIV. PLACE POLICE DEPT.": "West University Place",
                    "PORT OF GALVESTON POLICE DEPT.": None, "TEXAS A & M UNIV. POLICE DEPT.": None, "DALLAS ISD POLICE DEPT.": None,
+                   "ROSE CITY MARSHAL'S OFFICE": "Rose City", "LAKEVIEW POLICE DEPT.": None,
                    "COCKRELL HILL FIRE MARSHAL'S OFFICE": None, "UNIV. OF TEXAS SYSTEM POLICE DEPT.": None}.items():
     got = b.texas_agency(name, "X")
     assert (got and got[1]) == want, (name, got)

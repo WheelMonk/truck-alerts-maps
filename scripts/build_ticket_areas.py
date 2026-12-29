@@ -243,11 +243,12 @@ def new_york(work):
 # Departments whose name isn't their city's, and ones that cover no city of their own (None).
 TX_NAMES = {
     "SPRING VALLEY POLICE DEPT.": ("place", "Spring Valley Village"),
-    "ROSE POLICE DEPT.": ("place", "Rose City"),
+    "ROSE CITY MARSHAL'S OFFICE": ("place", "Rose City"),
     "CUT & SHOOT POLICE DEPT.": ("place", "Cut and Shoot"),
     "SUNRISE BEACH POLICE DEPT.": ("place", "Sunrise Beach Village"),
     "WEST UNIV. PLACE POLICE DEPT.": ("place", "West University Place"),
     "PECOS POLICE DEPT.": ("place", "Town of Pecos"),
+    "LAKEVIEW POLICE DEPT.": None,  # in Harris County, not the town of Lakeview up north
     "MEMORIAL VILLAGES POLICE DEPT.": None,  # three small cities together
     "SAN ANTONIO PARK POLICE": None,
     "TEXAS MEDICAL CENTER POLICE DEPT.": None,
