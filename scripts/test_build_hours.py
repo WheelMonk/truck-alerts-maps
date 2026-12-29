@@ -87,10 +87,13 @@ with tempfile.TemporaryDirectory() as d:
             feat(1, -77.0, shop="convenience", brand="Sheetz", opening_hours="24/7"),
             feat(2, 5.0, shop="convenience", brand="Spar", opening_hours="24/7"),
             feat(3, -77.0, shop="convenience", brand="Gone", opening_hours="24/7", end_date="yes"),
+            feat(5, -77.1, amenity="fuel", brand="Cenex", **{"fuel:ethanol_free": "yes"}),
+            feat(6, -77.2, amenity="fuel", brand="Cenex", opening_hours="24/7", **{"fuel:ethanol_free": "no"}),
         ]) + "\n]}\n")
         f.writestr("output/b.geojson", '{"type":"FeatureCollection","dataset_attributes":{"license":"Open Database License"},"features":[\n' + feat(4, -77.0, shop="books", name="B", opening_hours="24/7") + "\n]}\n")
-    places, counts = b.read_run(z, "2026-12-12")
-    eq([p["id"] for p in places], ["1"], "US, open, and free to reuse only")
+    places, counts, free, _ = b.read_run(z, "2026-12-12")
+    eq([p["id"] for p in places], ["1", "6"], "US, open, and free to reuse only")
+    eq([(p["id"], p["e0"], p["name"]) for p in free], [("5", True, "Cenex"), ("6", False, "Cenex")], "ethanol-free, with or without hours")
 
     # --- a whole state
     def osm(i, lon, ts, **t):
@@ -104,6 +107,12 @@ with tempfile.TemporaryDirectory() as d:
         osm(5, -77.4, T26, amenity="parking", name="Lot"),
         osm(6, -77.5, T26, amenity="fast_food", name="Arby's", **{"brand:wikidata": "Q6", "opening_hours": "Mo-Su 10:00-23:00"}),
     ]
+    lines += [
+        osm(11, -78.0, T26, amenity="fuel", name="Cenex", **{"brand:wikidata": "Q11"}),
+        osm(12, -78.1, T26, amenity="fuel", name="Cenex", **{"brand:wikidata": "Q11", "fuel:ethanol_free": "yes"}),
+        osm(13, -78.2, T26, amenity="fuel", name="Bob's Gas", **{"fuel:e0": "yes"}),
+        osm(14, -78.3, T26, amenity="fuel", name="Exxon", **{"fuel:e0": "unknown"}),
+    ]
     # Joe's mapped again on the same spot, without hours, twice.
     lines += [osm(i, -77.2, T26, amenity="cafe", name="Joe's") for i in (7, 8)]
     src = os.path.join(d, "o.seq"); open(src, "w").write("\n".join("\x1e" + x for x in lines))
@@ -114,12 +123,18 @@ with tempfile.TemporaryDirectory() as d:
         for x in [c("a", -77.0, ["amenity", "fuel"], "Q1", "24/7"), c("b", -77.1, ["shop", "convenience"], "Q2", "Mo-Su 06:00-22:00"),
                   c("d", -77.3, ["amenity", "fuel"], "Q4", "24/7"), c("e", -77.5, ["amenity", "fast_food"], "Q6", "Mo-Su 11:00-22:00")]:
             f.write(json.dumps(x) + "\n")
+        for i, lon, e0 in [("f1", -78.001, True), ("f2", -78.1, False), ("f3", -78.5, True), ("f4", -78.6, False), ("f5", -74.995, True)]:
+            f.write(json.dumps({"id": i, "s": "cenex", "p": [37.0002, lon], "n": ["cenex"], "w": "Q11", "d": "2026-12-12", "e0": e0,
+                                "name": "Cenex", "addr": "1 Main St"}) + "\n")
     out = os.path.join(d, "h.sqlite")
     b.state(argparse.Namespace(osm=src, poly=poly, chains=ch, out=out), zone_at=lambda *_: "America/New_York")
     db = sqlite3.connect(out)
-    eq(db.execute("SELECT count(*) FROM place").fetchone()[0], 5, "no parking lots, no doubles")
+    eq(db.execute("SELECT count(*) FROM place").fetchone()[0], 9, "no parking lots, no doubles")
     rows = {n: (k, h, s, dd) for n, k, h, s, dd in db.execute("SELECT p.name, p.kind, w.hours, p.src, p.date FROM place p LEFT JOIN week w ON w.id = p.week")}
+    e0 = db.execute("SELECT lat, lon, name, addr, src, date FROM ethanol_free ORDER BY lon DESC").fetchall()
     db.close()
+    eq(e0, [(37.0, -78.0, "Cenex", "", 1, "2026-12-12"), (37.0, -78.2, "Bob's Gas", "", 0, None),
+            (37.0002, -78.5, "Cenex", "1 Main St", 1, "2026-12-12")], "ethanol-free: on the map's station, chain's no wins, not mapped, not out of state")
     eq(rows["Sheetz"], ("Gas station", text("24/7"), 1, "2026-12-12"), "newer chain hours")
     eq(rows["Shell"], ("Gas station", "|".join(["360-1320"] * 7), 1, "2026-12-12"), "store hours stand in for the pumps")
     eq(rows["Joe's"], ("Cafe", "|".join(["420-900"] * 5) + "|x|x", 0, None), "OpenStreetMap only")
