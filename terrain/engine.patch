@@ -1,9 +1,13 @@
-Our fix for MapLibre's 3D terrain branch at 48d173f, Vulkan renderer. While the map moved over terrain, the engine
-1. destroyed the framebuffer, render pass and depth image of a drape tile that frames still in use refer to, and
-2. rewrote the texture list of a drawable that the frame being recorded had already bound.
-The Vulkan rules allow neither: the graphics driver may crash or drop the map, as in
-https://github.com/maplibre/maplibre-native/issues/5214. Now 1. waits for those frames and 2. takes a new list.
-Also, a height tile that loads again hands its old graphics to the render thread, as a deleted one already did.
+Our fixes for MapLibre's 3D terrain branch at 48d173f, Vulkan renderer.
+1. Crash (SIGSEGV on the render thread): with terrain on but no height tile loaded yet, labels sampled the terrain
+   depth texture before it had an image. They now get the far-plane placeholder until it's drawn, and a drawable
+   whose texture has no image is left out of the frame. Very likely the open crash in the branch's TERRAIN.md.
+2. While the map moves over terrain, the framebuffer, render pass and depth image of a drape tile were destroyed
+   although frames still in use refer to them. That now waits for those frames.
+3. The texture list of a drawable that the frame being recorded had already bound was rewritten. It now gets a new one.
+4. A height tile that loads again hands its old graphics to the render thread, as a deleted one already did.
+Vulkan allows neither 2 nor 3, and the driver may crash or drop the map, which may be what
+https://github.com/maplibre/maplibre-native/issues/5214 shows.
 
 diff --git a/include/mln/vulkan/context.hpp b/include/mln/vulkan/context.hpp
 index a88801a..1cfc3dd 100644
@@ -50,6 +54,36 @@ index df4aaa5..62c63b3 100644
  };
  
  class UniformDescriptorSet : public DescriptorSet {
+diff --git a/include/mln/vulkan/texture2d.hpp b/include/mln/vulkan/texture2d.hpp
+index df0954e..c2dd155 100644
+--- a/include/mln/vulkan/texture2d.hpp
++++ b/include/mln/vulkan/texture2d.hpp
+@@ -82,6 +82,8 @@ public:
+     vk::Format getVulkanFormat() const { return vulkanFormat(pixelFormat, channelType); }
+ 
+     const vk::ImageLayout& getVulkanImageLayout() const { return imageLayout; }
++    /// False until the texture is first created, or if that failed for lack of memory
++    bool hasImage() const { return static_cast<bool>(imageAllocation); }
+     const vk::UniqueImageView& getVulkanImageView() const { return imageAllocation->imageView; }
+     const vk::Image& getVulkanImage() const { return imageAllocation->image; }
+     const vk::Sampler& getVulkanSampler();
+diff --git a/src/mln/renderer/render_terrain.cpp b/src/mln/renderer/render_terrain.cpp
+index cd45303..154a972 100644
+--- a/src/mln/renderer/render_terrain.cpp
++++ b/src/mln/renderer/render_terrain.cpp
+@@ -1980,7 +1980,11 @@ void RenderTerrain::prepareDepthTarget(PaintParameters& parameters) {
+ }
+ 
+ const std::shared_ptr<gfx::Texture2D>& RenderTerrain::getDepthTexture(gfx::Context& context) {
+-    if (depthRenderTarget && depthRenderTarget->getTexture()) {
++    // Until the first height tiles arrive renderDepth has nothing to draw, and the target's texture has no
++    // image yet: sampling it crashes on Vulkan.
++    const bool drawn = depthRenderTarget &&
++                       (depthRenderTarget->hasBeenRendered() || (depthLayerGroup && !depthLayerGroup->empty()));
++    if (drawn && depthRenderTarget->getTexture()) {
+         return depthRenderTarget->getTexture();
+     }
+     if (!placeholderDepthTexture) {
 diff --git a/src/mln/tile/raster_dem_tile.cpp b/src/mln/tile/raster_dem_tile.cpp
 index 95c9eda..6f71c61 100644
 --- a/src/mln/tile/raster_dem_tile.cpp
@@ -132,6 +166,23 @@ index 844247f..846adea 100644
  
      const auto& backend = context.getBackend();
      const auto& device = backend.getDevice();
+diff --git a/src/mln/vulkan/drawable.cpp b/src/mln/vulkan/drawable.cpp
+index ccbe4f2..ba1504d 100644
+--- a/src/mln/vulkan/drawable.cpp
++++ b/src/mln/vulkan/drawable.cpp
+@@ -552,6 +552,12 @@ bool Drawable::bindDescriptors(CommandEncoder& encoder) const {
+ 
+     if (!shader) return false;
+ 
++    // The texture of a render target that hasn't been drawn yet has no image to sample: leave the
++    // drawable out of this frame, like one without vertex buffers.
++    for (const auto& texture : textures) {
++        if (texture && !static_cast<const Texture2D&>(*texture).hasImage()) return false;
++    }
++
+     // bind uniforms
+     impl->uniformBuffers.bindDescriptorSets(encoder);
+ 
 diff --git a/src/mln/vulkan/offscreen_texture.cpp b/src/mln/vulkan/offscreen_texture.cpp
 index f24395f..b7df72c 100644
 --- a/src/mln/vulkan/offscreen_texture.cpp
