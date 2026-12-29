@@ -1,0 +1,28 @@
+name: Border checkpoints
+
+on:
+  push:
+    branches: ["claude/**"]
+    paths: [.github/workflows/border-checkpoints.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  survey:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        state: [california, arizona, new-mexico, texas]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool >/dev/null
+          curl -sfL --retry 8 --retry-delay 60 --retry-all-errors "https://download.geofabrik.de/north-america/us/${{ matrix.state }}-latest.osm.pbf" -o r.osm.pbf
+          osmium tags-filter r.osm.pbf nwr/barrier=border_control nwr/police=checkpoint nwr/amenity=checkpoint nwr/government=border_control "nwr/name=*heckpoint*" "nwr/name=*order Patrol*" "nwr/operator=*order Patrol*" "nwr/operator=*order Protection*" "nwr/description=*order Patrol*" -o c.pbf
+          osmium tags-filter r.osm.pbf w/highway=motorway,trunk,primary,secondary,tertiary,unclassified -o w.pbf
+          osmium export c.pbf -f geojsonseq -a type,id -o c.seq
+          osmium export w.pbf --geometry-types=linestring -f geojsonseq -a type,id -o w.seq
+          python3 scripts/survey_checkpoints.py w.seq c.seq ${{ matrix.state }}
