@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Builds terrain.pmtiles for one state: ground heights as map tiles, for the app's experimental 3D terrain.
+"""Builds terrain.pmtiles for one state: ground heights as map tiles, for the app's 3D map.
 
 Source: the state's own elevation.zip (scripts/build_elevation.py: .hgt squares, about 90 m apart). The tiles are
 lossless WebP, 512 x 512, in Terrarium encoding (height = red * 256 + green + blue / 256 - 32768) with whole-meter
-heights, zoom 5 to 10. Only tiles that touch the state are kept; ground without a square counts as sea level.
+heights, zoom 5 to 10 (9 for Alaska, whose file would be too big for a phone otherwise). Only tiles that touch the state are kept; ground without a square counts as sea level.
 
 The state outline comes from the us-atlas package (US Census, public domain): states-10m.json.
 
@@ -30,6 +30,7 @@ from shapely.prepared import prep
 
 SIZE = 512
 MIN_ZOOM, MAX_ZOOM = 5, 10
+COARSER = {"alaska": 9}
 SQUARES = {}  # (lat, lon) of the south-west corner -> heights, north row first
 
 
@@ -129,7 +130,8 @@ def main():
     args = ap.parse_args()
     shape = outline(args.outlines, args.slug)
     SQUARES.update(read_squares(args.elevation))
-    tiles = [(z, x, y) for z in range(MIN_ZOOM, MAX_ZOOM + 1) for x, y in tiles_for(shape, z)]
+    max_zoom = COARSER.get(args.slug, MAX_ZOOM)
+    tiles = [(z, x, y) for z in range(MIN_ZOOM, max_zoom + 1) for x, y in tiles_for(shape, z)]
     tiles.sort(key=lambda t: zxy_to_tileid(*t))
     west, south, east, north = shape.bounds
     with open(args.out, "wb") as f, mp.get_context("fork").Pool() as pool:
@@ -137,7 +139,7 @@ def main():
         for t, data in zip(tiles, pool.imap(build, tiles, chunksize=4)):
             w.write_tile(zxy_to_tileid(*t), data)
         w.finalize({
-            "tile_type": TileType.WEBP, "tile_compression": Compression.NONE, "min_zoom": MIN_ZOOM, "max_zoom": MAX_ZOOM,
+            "tile_type": TileType.WEBP, "tile_compression": Compression.NONE, "min_zoom": MIN_ZOOM, "max_zoom": max_zoom,
             "min_lon_e7": int(west * 1e7), "min_lat_e7": int(south * 1e7), "max_lon_e7": int(east * 1e7), "max_lat_e7": int(north * 1e7),
             "center_zoom": 8, "center_lon_e7": int((west + east) / 2 * 1e7), "center_lat_e7": int((south + north) / 2 * 1e7),
         }, {"encoding": "terrarium", "attribution": "Terrain Tiles by Mapzen/AWS, from SRTM and USGS 3DEP"})

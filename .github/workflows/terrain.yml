@@ -1,29 +1,33 @@
-name: 3D terrain test
+name: 3D map
 
-# Experimental. Compiles MapLibre's unreleased 3D terrain branch for Android, and makes the height tiles for one state,
-# for the app's separate 3D test version. Both go in the "terrain-test" pre-release. Nothing here touches the state
-# map packs. The engine is one fixed commit, so a change over there can't change our build: to move to a newer one, set
-# ENGINE to its commit. License of the engine: BSD 2-Clause, https://github.com/maplibre/maplibre-native
+# What the app needs to draw the map in 3D, in a "terrain" pre-release of its own; the state map packs aren't touched.
+# - Heights: <state>-terrain.pmtiles, made from the state's published elevation.zip by terrain/build_terrain_tiles.py.
+#   Ground heights don't change, so a state needs this again only when its elevation.zip or the script does.
+# - Engine: MapLibre's unreleased 3D terrain branch compiled for Android, because no release has terrain yet. The app
+#   repo keeps its own copy (engine/). It is one fixed commit, so a change over there can't change our build. To move to
+#   a newer one, set ENGINE and ENGINE_VERSION, run this, and update that copy. BSD 2-Clause,
+#   https://github.com/maplibre/maplibre-native
+# Run it from the Actions tab: 3D map -> Run workflow, with "all", "none" or a list like "virginia,maryland".
 
 on:
   workflow_dispatch:
     inputs:
-      state:
-        description: "State to make height tiles for (slug)"
-        default: virginia
-  push:
-    branches: ["claude/**"]
-    paths: [".github/workflows/terrain-test.yml", "terrain/**"]
+      states:
+        description: "States to make heights for: all, none, or slugs separated by commas"
+        default: none
+  push: # TEMPORARY: the first run, before this is on main
+    branches: ["claude/project-thread-qccrcr"]
+    paths: [".github/workflows/terrain.yml"]
 
 permissions:
   contents: read
 
 concurrency:
-  group: terrain-test-${{ github.ref }}
-  cancel-in-progress: true
+  group: terrain
+  cancel-in-progress: false
 
 env:
-  TAG: terrain-test
+  TAG: terrain
   ENGINE: 48d173f2f73c5247f4d6e4091082aa4a9694fd6a # feature/terrain-3d, 2026-12-17
   ENGINE_VERSION: 13.8.1-pre-terrain-48d173f
 
@@ -37,11 +41,21 @@ jobs:
       GH_REPO: ${{ github.repository }}
     outputs:
       engine: ${{ steps.look.outputs.engine }}
+      states: ${{ steps.pick.outputs.states }}
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - id: pick
+        env:
+          WANT: ${{ github.event_name == 'push' && 'all' || inputs.states }}
+        run: |
+          S=$(jq -c --arg w "$WANT" '($w | gsub(" "; "") | split(",")) as $s
+            | [.states[].slug | select(. as $x | $w == "all" or ($s | index($x)))]' states.json)
+          test "$WANT" = none || test "$(echo "$S" | jq length)" -gt 0 || { echo "No states matched '$WANT'"; exit 1; }
+          echo "states=$S" >> "$GITHUB_OUTPUT"
       - id: look
         run: |
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --prerelease --title "3D terrain test files" \
-            --notes "Files for the app's experimental 3D terrain test version: MapLibre Native's unreleased terrain branch compiled for Android (BSD 2-Clause), and height tiles (Terrain Tiles by Mapzen/AWS, from SRTM and USGS 3DEP). Not used by the normal app."
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --prerelease --title "3D map files" \
+            --notes "Files for the app's 3D map: ground heights per state as map tiles (Terrain Tiles by Mapzen/AWS, from SRTM and USGS 3DEP), and MapLibre Native's unreleased terrain branch compiled for Android (BSD 2-Clause)."
           # A build of this same engine version is kept: compiling it takes long.
           HAVE=$(gh release view "$TAG" --json assets --jq "[.assets[].name] | index(\"maplibre-$ENGINE_VERSION.zip\") != null")
           echo "engine=$HAVE" >> "$GITHUB_OUTPUT"
@@ -87,22 +101,27 @@ jobs:
           sha256sum "$RUNNER_TEMP/maplibre-$ENGINE_VERSION.zip"
           gh release upload "$TAG" "$RUNNER_TEMP/maplibre-$ENGINE_VERSION.zip" --clobber
 
-  tiles:
+  heights:
     needs: release
+    if: needs.release.outputs.states != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
       contents: write
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        state: ${{ fromJson(needs.release.outputs.states) }}
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      SLUG: ${{ inputs.state || 'virginia' }}
+      SLUG: ${{ matrix.state }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: |
           pip install -q numpy pillow pmtiles==3.8.2 shapely
           python3 -m unittest terrain/test_build_terrain_tiles.py
-          [[ "$SLUG" =~ ^[a-z-]+$ ]]
           curl -sfL --retry 5 https://registry.npmjs.org/us-atlas/-/us-atlas-3.0.1.tgz | tar xz package/states-10m.json
           gh release download "pack-$SLUG" -p "$SLUG-elevation.zip"
           python3 terrain/build_terrain_tiles.py --slug "$SLUG" --elevation "$SLUG-elevation.zip" --outlines package/states-10m.json --out "$SLUG-terrain.pmtiles"

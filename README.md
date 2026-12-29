@@ -240,7 +240,7 @@ Built by the
 **Oilfield air** workflow every three months (checks: `python3 scripts/test_build_oilfield.py`). The app shows the stretches on
 the route card and says a heads-up 2 miles before each.
 
-**3D terrain test (experimental):** the **3D terrain test** workflow fills the `terrain-test` pre-release for the app's
-separate 3D test version: MapLibre's unreleased terrain branch compiled for Android (one fixed commit), and
-`<state>-terrain.pmtiles`, ground heights as map tiles made from the state's `elevation.zip` by
-`terrain/build_terrain_tiles.py` (about 30 MB for Virginia). The state map packs don't have these files.
+**3D map:** the **3D map** workflow fills the `terrain` pre-release: `<state>-terrain.pmtiles`, ground heights as map
+tiles made from the state's `elevation.zip` by `terrain/build_terrain_tiles.py` (1 to 200 MB a state), which the app
+downloads when 3D is turned on, and MapLibre's unreleased terrain branch compiled for Android (one fixed commit), which
+the app repo keeps a copy of. The state map packs don't have these files.
