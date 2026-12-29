@@ -2,7 +2,7 @@ id,status,state,road,refs,dir,lat,lon,place,note
 ca-i5,open,california,I-5,I 5,NW,33.35250,-117.52556,7 miles south of San Clemente,
 ca-i15,open,california,I-15,I 15,N,33.44694,-117.13472,near Temecula,
 ca-79,open,california,CA-79,CA 79;SR 79,NW,33.36439,-116.74704,near Oak Grove,
-ca-i8,open,california,I-8,I 8,W,32.79722,-116.49639,3 miles east of Pine Valley,
+ca-i8,open,california,I-8,I 8,NW,32.79722,-116.49639,3 miles east of Pine Valley,
 ca-94,open,california,CA-94,CA 94;SR 94,W,32.66417,-116.81861,24 miles east of San Diego,
 ca-s2,open,california,County Road S2,S2;CR S2,NW,32.78941,-116.10333,7 miles north of Ocotillo,
 ca-86,open,california,CA-86,CA 86;SR 86;CA 78,N,33.12500,-115.85472,west side of the Salton Sea,
