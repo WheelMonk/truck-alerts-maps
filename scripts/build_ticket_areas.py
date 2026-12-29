@@ -14,7 +14,13 @@ Tickets, one full calendar year, by the police department that wrote them (state
   * Connecticut: CTData's traffic stop repository, one row per stop. Infractions and misdemeanor summonses count.
   * California: DOJ's RIPA stop data, one row per person stopped, in one workbook per county. Traffic stops with a
     citation count. The newest year comes out a year late.
-All but New York count stops that ended in a ticket. The states' rules and habits differ, so an area is only ever
+  * Massachusetts: MassDOT's Citation Portal, counted by agency on its server. Civil and criminal citations count,
+    warnings and arrests don't.
+  * Maryland: the Governor's Office of Crime Prevention and Policy's traffic stop dashboard, counted by agency on
+    its server. Stops that ended in a citation count; repair orders and warnings don't.
+  * Rhode Island: UConn's yearly traffic stop report, a table with each department's stops and share cited (PDF).
+    The reports run years late: 2022 is the newest.
+All but New York and Massachusetts count stops that ended in a ticket. The states' rules and habits differ, so an area is only ever
 compared with its own state.
 
 How an area is rated:
@@ -503,8 +509,146 @@ def california(work):
             "source": f"California DOJ OpenJustice, RIPA stop data, {year}", "url": "https://openjustice.doj.ca.gov/data"}
 
 
+# ---------- Massachusetts ----------
+
+MA_CUBE = "https://reports.crashdata.dot.mass.gov/olap/msmdpump.dll"
+MA_QUERY = """<Envelope xmlns="http://schemas.xmlsoap.org/soap/envelope/"><Body><Execute xmlns="urn:schemas-microsoft-com:xml-analysis">
+<Command><Statement>SELECT {[Measures].[Citation Count]} ON 0, NON EMPTY [Citation Attributes].[Agency].[Agency].MEMBERS *
+[Citation Attributes].[Citation Type].[Citation Type].MEMBERS ON 1 FROM [CITATIONCube] WHERE [Event Date].[Year].[%d]</Statement></Command>
+<Properties><PropertyList><Catalog>CitationASDb</Catalog><Format>Tabular</Format></PropertyList></Properties></Execute></Body></Envelope>"""
+MA_NAMES = {"Manchester": "Manchester-by-the-Sea", "Mt Washington": "Mount Washington", "N. Attleboro": "North Attleborough", "MBTA": None}
+MA_SHORT = {"N.": "North", "E.": "East", "W.": "West", "S.": "South", "Gt.": "Great"}
+
+
+def massachusetts_agencies(body):
+    """[Agency] from the portal's answer: rows of agency, citation type and count."""
+    tickets = collections.Counter()
+    for row in re.findall(r"<row>(.*?)</row>", body, re.S):
+        name, kind, n = (html.unescape(v) for v in re.findall(r">([^<]*)</", row))
+        if kind not in ("Civil", "Criminal"):
+            continue
+        if m := re.match(r"(Boston) Police (?:Area|District|Special)|(.+?) Police Dept\b", name):
+            place = m[1] or m[2]
+            place = MA_NAMES[place] if place in MA_NAMES else re.sub(r"^\w+\.", lambda s: MA_SHORT.get(s[0], s[0]), place)
+            if place:
+                tickets[place] += int(n)
+    return [Agency("cousub", name, None, n) for name, n in tickets.items()]
+
+
+def massachusetts(work):
+    year = time.gmtime().tm_year - 1
+    request = urllib.request.Request(MA_CUBE, (MA_QUERY % year).encode(), {"Content-Type": "text/xml", "User-Agent": UA})
+    with urllib.request.urlopen(request, timeout=180) as r:
+        agencies = massachusetts_agencies(r.read().decode())
+    if sum(a.tickets for a in agencies) < 80_000:
+        raise ValueError("Massachusetts's portal gave too few citations; it may have changed")
+    return {"year": year, "counts": "tickets", "agencies": agencies,
+            "source": f"Massachusetts DOT and Registry of Motor Vehicles, Citation Portal, {year}",
+            "url": "https://drivercitationdata.dot.mass.gov/cdp/home"}
+
+
+# ---------- Maryland ----------
+
+MD_SITE = "https://wabi-us-gov-virginia-api.analysis.usgovcloudapi.net"
+MD_REPORT = "3d9d8e94-5d7a-43b5-a4ad-eaccb5f24b02"  # the public dashboard's number, from its link on gocpp.maryland.gov
+MD_NOT_LOCAL = re.compile(r"College|Universit(?!y Park)|State|Environmental|Transportation|Transit|Capital Park|Natural Resources|Fort Meade|Baltimore City Sheriff")
+
+
+def maryland_query(model, select, where):
+    """Rows of the dashboard's stops table: a column and its number of stops, which it hides when under 5."""
+    def field(kind, name):
+        return {kind: {"Expression": {"SourceRef": {"Source": "m"}}, "Property": name}}
+    fields = [{**field("Column", select), "Name": "a"}, {**field("Measure", "Total Stops Suppressed 1"), "Name": "b"}]
+    where = [{"Condition": {"In": {"Expressions": [field("Column", k)], "Values": [[{"Literal": {"Value": v}}]]}}} for k, v in where]
+    query = {"Version": 2, "From": [{"Name": "m", "Entity": "Master Traffic", "Type": 0}], "Select": fields, "Where": where}
+    binding = {"Primary": {"Groupings": [{"Projections": [0, 1]}]}, "DataReduction": {"DataVolume": 3, "Primary": {"Top": {"Count": 1000}}}, "Version": 1}
+    body = {"version": "1.0.0", "cancelQueries": [], "modelId": model, "queries": [
+        {"QueryId": "", "Query": {"Commands": [{"SemanticQueryDataShapeCommand": {"Query": query, "Binding": binding}}]}}]}
+    return maryland_rows(maryland_get("/public/reports/querydata?synchronous=true", body))
+
+
+def maryland_get(path, body=None):
+    headers = {"X-PowerBI-ResourceKey": MD_REPORT, "Content-Type": "application/json", "User-Agent": UA}
+    with urllib.request.urlopen(urllib.request.Request(MD_SITE + path, body and json.dumps(body).encode(), headers), timeout=120) as r:
+        body = r.read()
+    return json.loads(gzip.decompress(body) if body[:2] == b"\x1f\x8b" else body)  # packed even when not asked for
+
+
+def maryland_rows(answer):
+    """[(label, stops)]: labels are numbers into a dictionary, and values that repeat the row above are left out."""
+    data = answer["results"][0]["result"]["data"]["dsr"]["DS"][0]
+    words, out, last, columns = data.get("ValueDicts", {}), [], [None, None], None
+    for row in data["PH"][0]["DM0"]:
+        columns, values, now = row.get("S", columns), list(row.get("C", [])), []
+        for i, column in enumerate(columns):
+            if row.get("R", 0) >> i & 1:
+                now.append(last[i])
+            elif row.get("\u00d8", 0) >> i & 1:
+                now.append(None)
+            else:
+                v = values.pop(0)
+                now.append(words[column["DN"]][v] if "DN" in column and isinstance(v, int) else v)
+        last = now
+        out.append((now[0], int(m[1]) if (m := re.fullmatch(r"(\d+)L?", str(now[1]))) else 0))
+    return out
+
+
+def maryland_agency(name):
+    """(kind, place) of a Maryland agency, or None. Baltimore's city police and county police are two places."""
+    if name == "Baltimore Police Department":
+        return "place", "Baltimore"
+    if name in ("Crofton Police Department", "Ocean Pines Police Department") or MD_NOT_LOCAL.search(name):
+        return None  # the first two aren't incorporated
+    if m := re.fullmatch(r"(.+?) County (?:Sheriff's Office|Police Department)", name):
+        return "county", m[1]
+    m = re.fullmatch(r"(.+?) Police Depar?tment", name)
+    return ("place", m[1]) if m else None
+
+
+def maryland(work):
+    model = maryland_get(f"/public/reports/{MD_REPORT}/modelsAndExploration?preferReadOnlySession=true")["models"][0]["id"]
+    year = max(y for y, n in maryland_query(model, "Year", []) if y < time.gmtime().tm_year)
+    rows = maryland_query(model, "Agency Revised", [("Year", f"{year}L"), ("Stop Outcome Revised", "'Citation'")])
+    agencies = [Agency(*key, None, n) for name, n in rows if n and (key := maryland_agency(name))]
+    if sum(a.tickets for a in agencies) < 50_000:
+        raise ValueError("Maryland's dashboard gave too few citations; it may have changed")
+    return {"year": year, "counts": "stops", "agencies": agencies,
+            "source": f"Maryland Governor's Office of Crime Prevention and Policy, traffic stop data dashboard, {year}",
+            "url": "https://gocpp.maryland.gov/"}
+
+
+# ---------- Rhode Island ----------
+
+# The newest report: check https://imrp.dpp.uconn.edu/publication/ once a year.
+RI_YEAR = 2022
+RI_URL = ("https://imrp-dpp.media.uconn.edu/wp-content/uploads/sites/3351/2025/05/"
+          "2022-Rhode-Island-Traffic-Stop-Report-May-2025.pdf")
+
+
+def rhode_island_agencies(text):
+    """[Agency] from Table B.3: each department's stops and the share that ended in a citation."""
+    table = text[text.rindex("Table B.3: Outcome of Stop"):text.rindex("Table B.4:")]
+    out = []
+    for name, stops, share in re.findall(r"^ *(\S.*?) {2,}([\d,]+) +([\d.]+)%", table, re.M):
+        if not re.match(r"State of|RISP|Univ", name):
+            out.append(Agency("cousub", name, None, round(int(stops.replace(",", "")) * float(share) / 100)))
+    return out
+
+
+def rhode_island(work):
+    pdf = fetch([RI_URL], os.path.join(work, f"ri-stops-{RI_YEAR}.pdf"))
+    agencies = rhode_island_agencies(subprocess.run(["pdftotext", "-layout", pdf, "-"], check=True, capture_output=True, text=True).stdout)
+    if len(agencies) != 36:
+        raise ValueError(f"Rhode Island's report has {len(agencies)} departments, not 36")
+    return {"year": RI_YEAR, "counts": "stops", "agencies": agencies,
+            "source": f"University of Connecticut IMRP, Rhode Island Traffic Stop Report, {RI_YEAR}",
+            "url": "https://imrp.dpp.uconn.edu/publication/"}
+
+
 STATES = {"virginia": (51, virginia), "new-york": (36, new_york), "texas": (48, texas), "missouri": (29, missouri),
-          "connecticut": (9, connecticut), "california": (6, california)}
+          "connecticut": (9, connecticut), "california": (6, california),
+          "massachusetts": (25, massachusetts), "maryland": (24, maryland), "rhode-island": (44, rhode_island)}
+NEW_ENGLAND = ("25", "44")  # the cities are county subdivisions too, next to the towns
 
 
 # ---------- outlines ----------
@@ -541,8 +685,9 @@ class Outlines:
             if rec["STATEFP"] == fips and rec["LSAD"] != "57":  # not census-designated places
                 self.places[plain(rec["NAME"])].append((rec["NAME"], rings))
         for rec, rings in layers["cousub"]:
-            if rec["STATEFP"] == fips and rec["LSAD"] == "43":  # towns
-                self.cousubs[plain(rec["NAME"]), plain(rec["NAMELSADCO"].removesuffix(" County"))] = (rec["NAME"], rings)
+            if rec["STATEFP"] == fips and (rec["LSAD"] == "43" or rec["LSAD"] == "25" and fips in NEW_ENGLAND):  # towns
+                name = rec["NAME"].removesuffix(" Town") if rec["LSAD"] == "25" else rec["NAME"]  # "Barnstable Town city"
+                self.cousubs[plain(name), plain(rec["NAMELSADCO"].removesuffix(" County"))] = (name, rings)
 
     def shape(self, kind, name, rings):
         key = (kind, name, tuple(rings[0][0]))
