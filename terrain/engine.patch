@@ -3,6 +3,7 @@ Our fix for MapLibre's 3D terrain branch at 48d173f, Vulkan renderer. While the 
 2. rewrote the texture list of a drawable that the frame being recorded had already bound.
 The Vulkan rules allow neither: the graphics driver may crash or drop the map, as in
 https://github.com/maplibre/maplibre-native/issues/5214. Now 1. waits for those frames and 2. takes a new list.
+Also, a height tile that loads again hands its old graphics to the render thread, as a deleted one already did.
 
 diff --git a/include/mln/vulkan/context.hpp b/include/mln/vulkan/context.hpp
 index a88801a..1cfc3dd 100644
@@ -49,6 +50,21 @@ index df4aaa5..62c63b3 100644
  };
  
  class UniformDescriptorSet : public DescriptorSet {
+diff --git a/src/mln/tile/raster_dem_tile.cpp b/src/mln/tile/raster_dem_tile.cpp
+index 95c9eda..6f71c61 100644
+--- a/src/mln/tile/raster_dem_tile.cpp
++++ b/src/mln/tile/raster_dem_tile.cpp
+@@ -90,6 +90,10 @@ void RasterDEMTile::setData(const std::shared_ptr<const std::string>& data) {
+ 
+ void RasterDEMTile::onParsed(std::unique_ptr<HillshadeBucket> result, const uint64_t resultCorrelationID) {
+     if (!obsolete) {
++        if (bucket) {
++            // Its render targets go on the render thread, as in the destructor
++            threadPool.runOnRenderThread([bucket_{std::move(bucket)}] {});
++        }
+         bucket = std::move(result);
+         loaded = true;
+         if (resultCorrelationID == correlationID) {
 diff --git a/src/mln/vulkan/context.cpp b/src/mln/vulkan/context.cpp
 index 75c1294..0139473 100644
 --- a/src/mln/vulkan/context.cpp
