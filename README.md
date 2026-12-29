@@ -218,6 +218,15 @@ average, and the file names the area each price is for. Built by the **Fuel pric
 (`scripts/build_fuel_prices.py`; checks: `python3 scripts/test_build_fuel_prices.py`). The app uses it for the trip fuel cost
 on the route card.
 
+**Superfund sites** (release `superfund`, `superfund-<state>.txt.gz`): the sites on the EPA's National Priorities List (final
+ones, not proposed or cleaned up and deleted), with simplified outlines and how far from the outline's edge the app should say
+something: 1 mile for most, half a mile for sites of 1 to 10 square miles, and a quarter mile for larger ones (military bases,
+mining counties, rivers) and for groundwater sites; `scripts/build_superfund.py` says why. From two public EPA layers (CC0, no
+key): the list with status information and the [site boundaries](https://catalog.data.gov/dataset/npl-superfund-site-boundaries-epa).
+The few sites without an outline count from the EPA's map point. Built by the **Superfund sites** workflow every month (checks:
+`python3 scripts/test_build_superfund.py`). The app says a note when parking near one and shows those near the destination on
+the route card.
+
 **Oilfield air** (release `oilfield-air`, `oilfield-air-<state>.txt.gz`): where the air may be worse because of oil and gas
 sites, as squares of about a third of a mile. A square counts when wells within 1.25 miles produce 100+ barrels a day together
 (gas included), a gas flare that burned 10+ million cubic feet last year is within 3 miles, or a gas processing plant is within
