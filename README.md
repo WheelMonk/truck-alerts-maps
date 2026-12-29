@@ -195,6 +195,15 @@ airport police aren't counted, and a place needs at least 500 tickets. Built by 
 and November (`scripts/build_ticket_areas.py`, which needs Virginia's and Texas's new addresses once a year; checks:
 `python3 scripts/test_build_ticket_areas.py`).
 
+**Border Patrol checkpoints** (release `border-checkpoints`, `border-checkpoints.json`): the fixed checkpoints on highways
+in California, Arizona, New Mexico and Texas, with the direction each one stops. No agency publishes a list, so it's kept by
+hand in `legal/border-checkpoints.csv`, from [Wikipedia](https://en.wikipedia.org/wiki/United_States_Border_Patrol_interior_checkpoints)
+(CC BY-SA) and CBP's station pages, checked against the checkpoint plate readers in the Electronic Frontier Foundation's
+[border surveillance data](https://www.eff.org/tl/document/us-mexico-border-surveillance-data) (CC BY 3.0). `scripts/build_checkpoints.py`
+puts each on its OpenStreetMap road and warns about mapped ones that aren't listed. Temporary checkpoints, including all of
+those near the Canadian border, aren't in it. Built by the **Border checkpoints** workflow when the CSV changes and every three
+months (checks: `python3 scripts/test_build_checkpoints.py`).
+
 **Fuel prices** (release `fuel-prices`, `fuel-prices.json`): this week's average pump price per state for regular, midgrade
 and premium gasoline and diesel, from the US Energy Information Administration's Gasoline and Diesel Fuel Update (public
 domain, no key). EIA only surveys nine states on their own (California only for diesel); the others get their region's
