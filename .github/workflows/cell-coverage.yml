@@ -61,7 +61,7 @@ jobs:
             curl -sfL --retry 5 --retry-delay 20 --retry-all-errors "https://www2.census.gov/geo/tiger/GENZ$y/shp/cb_${y}_us_state_500k.zip" -o census-states.zip && break
           done
           unzip -tq census-states.zip
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fcc-listing
           path: |
