@@ -19,7 +19,7 @@ Christmas hours into every week's hours: those runs are skipped. Chains also dro
 website changes; then the last good run's hours are used, with that run's date.
 
 The file also lists the gas stations that sell ethanol-free gasoline (table ethanol_free), from OpenStreetMap's
-fuel:ethanol_free / fuel:e0 tags and the same chain pages (Sheetz, Buc-ee's, RaceTrac, Cenex ... say so themselves).
+fuel:ethanol_free / fuel:e0 tags and the same chain pages (Sheetz, Buc-ee's, Gate, Cenex ... say so themselves).
 A chain page that says no wins over an older map tag. Pure-Gas.org, the biggest list, is CC BY-NC (no commercial
 use), so it is not used.
 
@@ -51,6 +51,7 @@ from build_search import POI_LABELS, address_of, normalize, point_of, read_featu
 
 HISTORY = "https://data.alltheplaces.xyz/runs/history.json"
 RUNS = 3            # ordinary-week runs to read
+FUEL_RUNS = 2       # newest runs to read for ethanol-free gas
 BROKEN = 0.7        # a chain with under this share of an older run's places is taken as broken in the newer run
 DAY = 1440
 DAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
@@ -350,13 +351,16 @@ def chains(args):
     runs = {r["run_id"]: r for r in json.loads(body) if r.get("output_url")}
     today = dt.date.fromisoformat(args.today) if args.today else dt.datetime.now(dt.timezone.utc).date()
     ids = pick_runs(runs, today)
-    print("runs:", ids)
+    # What a station sells doesn't change over a holiday, so the newest runs count for ethanol-free gas.
+    fuel_ids = sorted((i for i in runs if re.match(r"\d{4}-\d\d-\d\d-", i) and (today - run_date(i)).days <= 120), reverse=True)[:FUEL_RUNS]
+    print("runs:", ids, "for ethanol-free gas:", fuel_ids)
     if not ids:
         sys.exit("No All The Places run from an ordinary week in the last four months")
     with concurrent.futures.ProcessPoolExecutor(3) as ex:
-        read = list(ex.map(load_run, [runs[i] for i in ids]))
-    places = merge_runs([r[:2] for r in read])
-    free = merge_runs([r[2:] for r in read], "stations that say yes or no to ethanol-free gas")
+        need = sorted({*ids, *fuel_ids}, reverse=True)
+        read = dict(zip(need, ex.map(load_run, [runs[i] for i in need])))
+    places = merge_runs([read[i][:2] for i in ids])
+    free = merge_runs([read[i][2:] for i in fuel_ids], "stations that say yes or no to ethanol-free gas")
     if len(places) < 100_000:
         sys.exit(f"Only {len(places):,} places: All The Places looks broken, not using it")
     with gzip.open(args.out, "wt", encoding="utf-8") as f:

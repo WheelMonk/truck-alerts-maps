@@ -5,6 +5,7 @@ name: Business hours
 # Two sources: OpenStreetMap's opening_hours tags and All The Places (hours read from chains' own store pages about
 # weekly, CC0). The newest hours win; when nobody can say which are newer, a place counts as open only when both
 # say so. Runs whose week has a public holiday are skipped. See scripts/build_hours.py. No key needed.
+# The file also lists the gas stations that sell ethanol-free gasoline, from the same two sources.
 # Runs weekly, on Tuesday after All The Places' weekend run is out.
 # Run it from the Actions tab: Business hours -> Run workflow, with "all" or a list like "virginia,maryland".
 # On a branch it tries Virginia and publishes nothing.
