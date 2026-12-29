@@ -18,6 +18,11 @@ Chain pages show the hours of the week they're read in, so a run whose week has 
 Christmas hours into every week's hours: those runs are skipped. Chains also drop out of single runs when a
 website changes; then the last good run's hours are used, with that run's date.
 
+The file also lists the gas stations that sell ethanol-free gasoline (table ethanol_free), from OpenStreetMap's
+fuel:ethanol_free / fuel:e0 tags and the same chain pages (Sheetz, Buc-ee's, Gate, Cenex ... say so themselves).
+A chain page that says no wins over an older map tag. Pure-Gas.org, the biggest list, is CC BY-NC (no commercial
+use), so it is not used.
+
 Usage:
   build_hours.py chains --out chains.jsonl.gz [--today 2026-12-22]
   build_hours.py state --osm places.geojsonseq --poly state.poly --chains chains.jsonl.gz --out business_hours.sqlite
@@ -46,6 +51,7 @@ from build_search import POI_LABELS, address_of, normalize, point_of, read_featu
 
 HISTORY = "https://data.alltheplaces.xyz/runs/history.json"
 RUNS = 3            # ordinary-week runs to read
+FUEL_RUNS = 2       # newest runs to read for ethanol-free gas
 BROKEN = 0.7        # a chain with under this share of an older run's places is taken as broken in the newer run
 DAY = 1440
 DAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
@@ -255,8 +261,10 @@ _FREE = re.compile(r"creative ?commons ?(zero|0)|cc-?0|united states government 
 
 
 def read_run(path, date):
-    """(places in the US with their hours, places per chain) from one run's zip."""
+    """(places in the US with their hours, places per chain, stations that say whether they sell ethanol-free gas,
+    those per chain) from one run's zip."""
     out, counts = [], collections.Counter()
+    free, free_counts = [], collections.Counter()
     skipped = collections.Counter()
     with zipfile.ZipFile(path) as z:
         for info in z.infolist():
@@ -272,7 +280,7 @@ def read_run(path, date):
                         if m and not _FREE.search(m[1].decode("utf-8", "replace")):
                             skipped[m[1].decode("utf-8", "replace")] += 1
                             break
-                    if b'"opening_hours"' not in raw:
+                    if b'"opening_hours"' not in raw and b'"fuel:ethanol_free"' not in raw and b'"fuel:e0"' not in raw:
                         continue
                     m = _COORD.search(raw)
                     if not m:
@@ -291,20 +299,25 @@ def read_run(path, date):
                         continue
                     t = f.get("properties") or {}
                     kind = kind_of(t)
-                    if not kind or t.get("end_date") or t.get("opening_date") or not parse(t.get("opening_hours"), None):
+                    if t.get("end_date") or t.get("opening_date") or t.get("addr:country") not in (None, "", "US"):
                         continue
-                    if t.get("addr:country") not in (None, "", "US"):
-                        continue
-                    counts[t.get("@spider")] += 1
-                    out.append({"id": f.get("id"), "s": t.get("@spider"), "k": kind, "p": [round(lat, 6), round(lon, 6)],
-                                "n": sorted({normalize(t[x]) for x in ("name", "brand") if isinstance(t.get(x), str)} - {""}),
-                                "w": t.get("brand:wikidata"), "h": t["opening_hours"], "d": date})
+                    base = {"id": f.get("id"), "s": t.get("@spider"), "p": [round(lat, 6), round(lon, 6)],
+                            "n": sorted({normalize(t[x]) for x in ("name", "brand") if isinstance(t.get(x), str)} - {""}),
+                            "w": t.get("brand:wikidata"), "d": date}
+                    e0 = sells_e0(t)
+                    if e0 is not None:
+                        free_counts[t.get("@spider")] += 1
+                        name = next((t[x] for x in ("brand", "name") if isinstance(t.get(x), str) and t[x]), "")
+                        free.append({**base, "e0": e0, "name": name, "addr": address_of(t)})
+                    if kind and parse(t.get("opening_hours"), None):
+                        counts[t.get("@spider")] += 1
+                        out.append({**base, "k": kind, "h": t["opening_hours"]})
     if skipped:
         print(f"{date}: left out feeds with their own license terms: {dict(skipped)}")
-    return out, counts
+    return out, counts, free, free_counts
 
 
-def merge_runs(runs):
+def merge_runs(runs, what="places with hours"):
     """runs: [(places, counts per chain)], newest first. A place missing from a newer run is taken as gone, unless its
     chain clearly broke there."""
     out, have = [], set()
@@ -319,7 +332,7 @@ def merge_runs(runs):
             have.add(p["id"])
             out.append(p)
             used += 1
-        print(f"run {i}: {len(places):,} US places with hours, {used:,} used")
+        print(f"run {i}: {len(places):,} US {what}, {used:,} used")
     return out
 
 
@@ -338,17 +351,74 @@ def chains(args):
     runs = {r["run_id"]: r for r in json.loads(body) if r.get("output_url")}
     today = dt.date.fromisoformat(args.today) if args.today else dt.datetime.now(dt.timezone.utc).date()
     ids = pick_runs(runs, today)
-    print("runs:", ids)
+    # What a station sells doesn't change over a holiday, so the newest runs count for ethanol-free gas.
+    fuel_ids = sorted((i for i in runs if re.match(r"\d{4}-\d\d-\d\d-", i) and (today - run_date(i)).days <= 120), reverse=True)[:FUEL_RUNS]
+    print("runs:", ids, "for ethanol-free gas:", fuel_ids)
     if not ids:
         sys.exit("No All The Places run from an ordinary week in the last four months")
     with concurrent.futures.ProcessPoolExecutor(3) as ex:
-        places = merge_runs(list(ex.map(load_run, [runs[i] for i in ids])))
+        need = sorted({*ids, *fuel_ids}, reverse=True)
+        read = dict(zip(need, ex.map(load_run, [runs[i] for i in need])))
+    places = merge_runs([read[i][:2] for i in ids])
+    free = merge_runs([read[i][2:] for i in fuel_ids], "stations that say yes or no to ethanol-free gas")
     if len(places) < 100_000:
         sys.exit(f"Only {len(places):,} places: All The Places looks broken, not using it")
     with gzip.open(args.out, "wt", encoding="utf-8") as f:
-        for p in places:
+        for p in places + free:
             f.write(json.dumps(p, ensure_ascii=False, separators=(",", ":")) + "\n")
     print(f"{len(places):,} places written")
+    for s, n in collections.Counter(p["s"] for p in free if p["e0"]).most_common():
+        print(f"  ethanol-free, {s}: {n:,} of {sum(p['s'] == s for p in free):,} stations")
+
+
+# ---------------------------------------------------------------- ethanol-free gasoline
+
+def sells_e0(tags):
+    """True / False when the tags say whether ethanol-free gasoline is sold, None when they don't."""
+    said = {str(tags[k]).strip().lower() for k in ("fuel:ethanol_free", "fuel:e0") if tags.get(k)} - {"unknown"}
+    return said != {"no"} if said else None
+
+
+def inside(p, rings):
+    """Whether a point is in the state's outline (Geofabrik's, which reaches a little past the line)."""
+    def hit(ring):
+        odd = False
+        for (x1, y1), (x2, y2) in zip(ring, ring[1:] + ring[:1]):
+            if (y1 > p[0]) != (y2 > p[0]) and p[1] < (x2 - x1) * (p[0] - y1) / (y2 - y1) + x1:
+                odd = not odd
+        return odd
+    return any(hit(r) for hole, r in rings if not hole) and not any(hit(r) for hole, r in rings if hole)
+
+
+def ethanol_free(osm, chain, rings):
+    """Rows (lat, lon, name, address, source, date) for the stations that sell it. A chain listing is put on the map's
+    own station when it's the same place; one the map doesn't have keeps the chain's spot, name and address."""
+    stations = [o for o in osm if o["k"] == ("amenity", "fuel")]
+    cells = collections.defaultdict(list)
+    for i, o in enumerate(stations):
+        cells[(int(o["p"][0] * 200), int(o["p"][1] * 200))].append(i)
+    says, rows, pairs = {}, [], []
+    for j, c in enumerate(chain):
+        cy, cx = int(c["p"][0] * 200), int(c["p"][1] * 200)
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                for i in cells.get((cy + dy, cx + dx), ()):
+                    d = meters(stations[i]["p"], c["p"])
+                    if same_place(stations[i], c, d):
+                        pairs.append((d, i, j))
+    placed = set()
+    for d, i, j in sorted(pairs):
+        if i not in says and j not in placed:
+            says[i] = chain[j]
+            placed.add(j)
+    for i, o in enumerate(stations):
+        c = says.get(i)
+        # The chain's own page is read every week or so; a map tag newer than that is rare.
+        if c["e0"] if c else o["e0"]:
+            rows.append((round(o["p"][0], 6), round(o["p"][1], 6), o["name"], o["addr"], SRC_CHAIN if c else SRC_OSM, c["d"] if c else None))
+    alone = {(c["p"][0], c["p"][1]): c for j, c in enumerate(chain) if j not in placed and c["e0"]}
+    rows += [(c["p"][0], c["p"][1], c["name"], c["addr"], SRC_CHAIN, c["d"]) for c in alone.values() if c["name"] and inside(c["p"], rings)]
+    return sorted(set(rows), key=str)
 
 
 # ---------------------------------------------------------------- one state
@@ -468,7 +538,7 @@ def read_places(path):
         seen.add(key)
         out.append({"k": kind, "p": p, "name": name, "w": tags.get("brand:wikidata"),
                     "n": {normalize(tags[x]) for x in ("name", "brand") if tags.get(x)} - {""},
-                    "week": parse(text, []), "text": text, "addr": address_of(tags),
+                    "week": parse(text, []), "text": text, "addr": address_of(tags), "e0": sells_e0(tags),
                     "checked": iso_day(tags.get("check_date:opening_hours") or tags.get("opening_hours:check_date")),
                     "edited": edit_day(tags.get("@timestamp"))})
     return out
@@ -480,7 +550,7 @@ def zone_finder():
     return lambda lat, lon: tf.timezone_at(lat=lat, lng=lon)
 
 
-def write(path, places, zone_at, built):
+def write(path, places, free, zone_at, built):
     if os.path.exists(path):
         os.remove(path)
     db = sqlite3.connect(path)
@@ -491,6 +561,8 @@ def write(path, places, zone_at, built):
         CREATE TABLE zone(id INTEGER PRIMARY KEY, name TEXT NOT NULL);
         CREATE TABLE place(id INTEGER PRIMARY KEY, lat REAL NOT NULL, lon REAL NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL,
                            addr TEXT NOT NULL, week INTEGER, zone INTEGER NOT NULL, src INTEGER NOT NULL, date TEXT);
+        CREATE TABLE ethanol_free(lat REAL NOT NULL, lon REAL NOT NULL, name TEXT NOT NULL, addr TEXT NOT NULL,
+                                  src INTEGER NOT NULL, date TEXT);
     """)
     weeks, zones, rows = {}, {}, []
     for o in places:
@@ -504,6 +576,7 @@ def write(path, places, zone_at, built):
     db.executemany("INSERT INTO week VALUES (?,?)", [(i, t) for t, i in weeks.items()])
     db.executemany("INSERT INTO zone VALUES (?,?)", [(i, t) for t, i in zones.items()])
     db.executemany("INSERT INTO place(lat, lon, name, kind, addr, week, zone, src, date) VALUES (?,?,?,?,?,?,?,?,?)", rows)
+    db.executemany("INSERT INTO ethanol_free VALUES (?,?,?,?,?,?)", free)
     db.execute("CREATE INDEX place_lat ON place(lat)")
     db.executemany("INSERT INTO meta VALUES (?,?)", [("format", "1"), ("built", built), ("rows", str(len(rows)))])
     db.commit()
@@ -513,13 +586,14 @@ def write(path, places, zone_at, built):
 
 def state(args, zone_at=None):
     osm = read_places(args.osm)
-    s, w, n, e = bounds(read_poly(args.poly))
-    chain = []
+    rings = read_poly(args.poly)
+    s, w, n, e = bounds(rings)
+    chain, chain_free = [], []
     with gzip.open(args.chains, "rt", encoding="utf-8") as f:
         for line in f:
             c = json.loads(line)
             if s - 0.01 <= c["p"][0] <= n + 0.01 and w - 0.01 <= c["p"][1] <= e + 0.01:
-                chain.append(c)
+                (chain_free if "e0" in c else chain).append(c)
     got = match(osm, chain)
     how = collections.Counter()
     for i, o in enumerate(osm):
@@ -528,9 +602,12 @@ def state(args, zone_at=None):
         both = o["week"] is not None and c is not None
         how["no hours" if o["final"] is None and not both else "conflict, not listed" if o["final"] is None else
             ("both, " if both else "one source, ") + ("OpenStreetMap", "chain page", "strictest of both")[o["src"]] + (" dated" if o["date"] else " undated")] += 1
-    write(args.out, osm, zone_at or zone_finder(), dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d"))
+    free = ethanol_free(osm, chain_free, rings)
+    write(args.out, osm, free, zone_at or zone_finder(), dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d"))
     total, listed = len(osm), sum(o["final"] is not None for o in osm)
     print(f"{total:,} places, {listed:,} with hours ({100 * listed / max(1, total):.0f}%), {os.path.getsize(args.out) / 1e6:.1f} MB")
+    src = collections.Counter(r[4] for r in free)
+    print(f"  ethanol-free gas: {len(free):,} stations ({src[SRC_CHAIN]:,} from chain pages, {src[SRC_OSM]:,} from OpenStreetMap)")
     for k, v in how.most_common():
         print(f"  {k}: {v:,}")
     per = collections.defaultdict(lambda: [0, 0])

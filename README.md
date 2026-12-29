@@ -115,6 +115,9 @@ as open only when both sources say so. All The Places runs from a week with a pu
 then show holiday hours. Places with no known hours are listed without any, so the app can say so instead of guessing. Built by
 `scripts/build_hours.py` in the **Business hours** workflow (weekly, and Actions → Business hours → Run workflow); no key needed.
 Test: `python3 scripts/test_build_hours.py`.
+The same file lists the gas stations that sell ethanol-free gasoline (table `ethanol_free`), from OpenStreetMap's
+`fuel:ethanol_free` / `fuel:e0` tags and the chains' own pages. The biggest list, Pure-Gas.org, is CC BY-NC
+(no commercial use), so it isn't used.
 
 **Work zones (live):** the **Work zones** workflow runs every hour. It reads every feed in USDOT's
 [WZDx Feed Registry](https://data.transportation.gov/d/69qe-yiui): the work zone feeds that state DOTs, toll roads
