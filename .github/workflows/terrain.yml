@@ -15,9 +15,6 @@ on:
       states:
         description: "States to make heights for: all, none, or slugs separated by commas"
         default: none
-  push: # TEMPORARY: the first run, before this is on main
-    branches: ["claude/project-thread-qccrcr"]
-    paths: [".github/workflows/terrain.yml"]
 
 permissions:
   contents: read
@@ -46,7 +43,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - id: pick
         env:
-          WANT: ${{ github.event_name == 'push' && 'all' || inputs.states }}
+          WANT: ${{ inputs.states }}
         run: |
           S=$(jq -c --arg w "$WANT" '($w | gsub(" "; "") | split(",")) as $s
             | [.states[].slug | select(. as $x | $w == "all" or ($s | index($x)))]' states.json)
