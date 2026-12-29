@@ -115,6 +115,9 @@ as open only when both sources say so. All The Places runs from a week with a pu
 then show holiday hours. Places with no known hours are listed without any, so the app can say so instead of guessing. Built by
 `scripts/build_hours.py` in the **Business hours** workflow (weekly, and Actions → Business hours → Run workflow); no key needed.
 Test: `python3 scripts/test_build_hours.py`.
+The same file lists the gas stations that sell ethanol-free gasoline (table `ethanol_free`), from OpenStreetMap's
+`fuel:ethanol_free` / `fuel:e0` tags and the chains' own pages. The biggest list, Pure-Gas.org, is CC BY-NC
+(no commercial use), so it isn't used.
 
 **Work zones (live):** the **Work zones** workflow runs every hour. It reads every feed in USDOT's
 [WZDx Feed Registry](https://data.transportation.gov/d/69qe-yiui): the work zone feeds that state DOTs, toll roads
@@ -180,12 +183,49 @@ NICB's yearly Hot Spots report (hand-kept in `legal/theft-metros.csv`), with US 
 rates** workflow every October 1 (`scripts/build_crime.py`). Citywide yearly rates, not neighborhoods. The app shows
 them on the route card, says a heads-up 2 miles before the city line and reminds the driver to lock up when parking.
 
+**Heavy ticketing areas** (release `ticket-areas`, `ticket-areas-<state>.json.gz`): towns and counties whose own police
+write at least twice their state's average traffic tickets per mile driven, with US Census outlines. Only states that
+publish real counts by police department are covered, so far ten: Virginia ([DCJS Community Policing Act traffic stop
+data](https://www.dcjs.virginia.gov/content/community-policing-reports)), New York ([State DMV, Traffic Tickets
+Issued](https://data.ny.gov/d/q4hy-kbtf)), Texas ([TCOLE racial profiling
+reports](https://www.tcole.texas.gov/content/racial-profiling-reports)), Missouri ([Attorney General, Vehicle Stops
+Report](https://ago.mo.gov/get-help/vehicle-stops-report/)), Connecticut ([CTData, traffic
+stops](https://www.ctdata.org/connecticut-traffic-stops-data-download/)), California ([DOJ OpenJustice, RIPA stop
+data](https://openjustice.doj.ca.gov/data), a year behind the others), Massachusetts ([MassDOT Citation
+Portal](https://drivercitationdata.dot.mass.gov/cdp/home)), Maryland ([GOCPP traffic stop
+dashboard](https://gocpp.maryland.gov/)), Rhode Island ([UConn IMRP, Traffic Stop
+Report](https://imrp.dpp.uconn.edu/publication/), 2022 is the newest) and Illinois ([IDOT, Traffic Stop Study](https://idot.illinois.gov/), 2023, read
+from PDFs downloaded by hand with `scripts/read_illinois_report.py`). New York and Massachusetts count tickets, the others
+stops that ended in one, so an area is only compared with its own state. Miles driven come from the FHWA's
+[HPMS](https://data.transportation.gov/d/42um-tgh5), which has no counts for local streets. State police, campus, park and
+airport police aren't counted, and a place needs at least 500 tickets. Built by the **Ticket areas** workflow every February
+and November (`scripts/build_ticket_areas.py`, which needs Virginia's and Texas's new addresses once a year, and Rhode Island's
+when a new report is out; checks: `python3 scripts/test_build_ticket_areas.py`).
+
+**Border Patrol checkpoints** (release `border-checkpoints`, `border-checkpoints.json`): the fixed checkpoints on highways
+in California, Arizona, New Mexico and Texas, with the direction each one stops. No agency publishes a list, so it's kept by
+hand in `legal/border-checkpoints.csv`, from [Wikipedia](https://en.wikipedia.org/wiki/United_States_Border_Patrol_interior_checkpoints)
+(CC BY-SA) and CBP's station pages, checked against the checkpoint plate readers in the Electronic Frontier Foundation's
+[border surveillance data](https://www.eff.org/tl/document/us-mexico-border-surveillance-data) (CC BY 3.0). `scripts/build_checkpoints.py`
+puts each on its OpenStreetMap road and warns about mapped ones that aren't listed. Temporary checkpoints, including all of
+those near the Canadian border, aren't in it. Built by the **Border checkpoints** workflow when the CSV changes and every three
+months (checks: `python3 scripts/test_build_checkpoints.py`).
+
 **Fuel prices** (release `fuel-prices`, `fuel-prices.json`): this week's average pump price per state for regular, midgrade
 and premium gasoline and diesel, from the US Energy Information Administration's Gasoline and Diesel Fuel Update (public
 domain, no key). EIA only surveys nine states on their own (California only for diesel); the others get their region's
 average, and the file names the area each price is for. Built by the **Fuel prices** workflow Monday to Wednesday evenings
 (`scripts/build_fuel_prices.py`; checks: `python3 scripts/test_build_fuel_prices.py`). The app uses it for the trip fuel cost
 on the route card.
+
+**Superfund sites** (release `superfund`, `superfund-<state>.txt.gz`): the sites on the EPA's National Priorities List (final
+ones, not proposed or cleaned up and deleted), with simplified outlines and how far from the outline's edge the app should say
+something: 1 mile for most, half a mile for sites of 1 to 10 square miles, and a quarter mile for larger ones (military bases,
+mining counties, rivers) and for groundwater sites; `scripts/build_superfund.py` says why. From two public EPA layers (CC0, no
+key): the list with status information and the [site boundaries](https://catalog.data.gov/dataset/npl-superfund-site-boundaries-epa).
+The few sites without an outline count from the EPA's map point. Built by the **Superfund sites** workflow every month (checks:
+`python3 scripts/test_build_superfund.py`). The app says a note when parking near one and shows those near the destination on
+the route card.
 
 **Oilfield air** (release `oilfield-air`, `oilfield-air-<state>.txt.gz`): where the air may be worse because of oil and gas
 sites, as squares of about a third of a mile. A square counts when wells within 1.25 miles produce 100+ barrels a day together
