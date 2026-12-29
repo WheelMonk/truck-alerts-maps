@@ -1,0 +1,110 @@
+name: 3D terrain test
+
+# Experimental. Compiles MapLibre's unreleased 3D terrain branch for Android, and makes the height tiles for one state,
+# for the app's separate 3D test version. Both go in the "terrain-test" pre-release. Nothing here touches the state
+# map packs. The engine is one fixed commit, so a change over there can't change our build: to move to a newer one, set
+# ENGINE to its commit. License of the engine: BSD 2-Clause, https://github.com/maplibre/maplibre-native
+
+on:
+  workflow_dispatch:
+    inputs:
+      state:
+        description: "State to make height tiles for (slug)"
+        default: virginia
+  push:
+    branches: ["claude/**"]
+    paths: [".github/workflows/terrain-test.yml", "terrain/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: terrain-test-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TAG: terrain-test
+  ENGINE: 48d173f2f73c5247f4d6e4091082aa4a9694fd6a # feature/terrain-3d, 2026-12-17
+  ENGINE_VERSION: 13.8.1-pre-terrain-48d173f
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    outputs:
+      engine: ${{ steps.look.outputs.engine }}
+    steps:
+      - id: look
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --prerelease --title "3D terrain test files" \
+            --notes "Files for the app's experimental 3D terrain test version: MapLibre Native's unreleased terrain branch compiled for Android (BSD 2-Clause), and height tiles (Terrain Tiles by Mapzen/AWS, from SRTM and USGS 3DEP). Not used by the normal app."
+          # A build of this same engine version is kept: compiling it takes long.
+          HAVE=$(gh release view "$TAG" --json assets --jq "[.assets[].name] | index(\"maplibre-$ENGINE_VERSION.zip\") != null")
+          echo "engine=$HAVE" >> "$GITHUB_OUTPUT"
+
+  engine:
+    needs: release
+    if: needs.release.outputs.engine != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: write
+    steps:
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift; df -h /
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: maplibre/maplibre-native
+          ref: ${{ env.ENGINE }}
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: 17
+      # Phones (arm64) and the emulator on a PC (x86_64), with the same renderer the app uses (Vulkan).
+      - name: Compile the engine
+        working-directory: platform/android
+        run: |
+          echo "$ENGINE_VERSION" > VERSION
+          echo "cmake.dir=$(dirname "$(dirname "$(command -v cmake)")")" >> local.properties
+          ./gradlew --console=plain "-Pmaplibre.abis=arm64-v8a x86_64" "-PpublicationRepositoryUrl=file://$RUNNER_TEMP/repo" \
+            :MapLibreAndroid:publishVulkanReleasePublications
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cp LICENSE.md "$RUNNER_TEMP/repo/"
+          cd "$RUNNER_TEMP/repo"
+          find . -name '*.aar' -exec ls -l {} \;
+          test -f "org/maplibre/gl/android-sdk/$ENGINE_VERSION/android-sdk-$ENGINE_VERSION.aar"
+          zip -qr "$RUNNER_TEMP/maplibre-$ENGINE_VERSION.zip" .
+          sha256sum "$RUNNER_TEMP/maplibre-$ENGINE_VERSION.zip"
+          gh release upload "$TAG" "$RUNNER_TEMP/maplibre-$ENGINE_VERSION.zip" --clobber
+
+  tiles:
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SLUG: ${{ inputs.state || 'virginia' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: |
+          pip install -q numpy pillow pmtiles==3.8.2 shapely
+          python3 -m unittest terrain/test_build_terrain_tiles.py
+          [[ "$SLUG" =~ ^[a-z-]+$ ]]
+          curl -sfL --retry 5 https://registry.npmjs.org/us-atlas/-/us-atlas-3.0.1.tgz | tar xz package/states-10m.json
+          gh release download "pack-$SLUG" -p "$SLUG-elevation.zip"
+          python3 terrain/build_terrain_tiles.py --slug "$SLUG" --elevation "$SLUG-elevation.zip" --outlines package/states-10m.json --out "$SLUG-terrain.pmtiles"
+          ls -l "$SLUG-terrain.pmtiles"
+          gh release upload "$TAG" "$SLUG-terrain.pmtiles" --clobber
