@@ -113,6 +113,15 @@ with tempfile.TemporaryDirectory() as d:
         osm(13, -78.2, T26, amenity="fuel", name="Bob's Gas", **{"fuel:e0": "yes"}),
         osm(14, -78.3, T26, amenity="fuel", name="Exxon", **{"fuel:e0": "unknown"}),
     ]
+    free = {"amenity": "parking", "fee": "no", "access": "yes"}
+    lines += [osm(20 + i, -79.0 - i / 100, T26, **{**free, **t}) for i, t in enumerate([
+        {"name": "Town Lot", "capacity": "40", "maxstay": "2 hours", "opening_hours": "Mo-Su 06:00-22:00"},
+        {"parking": "street_side", "access": "permissive", "opening_hours": "sunrise-sunset", "maxstay": "unlimited"},
+        {"opening_hours": "Jun-Aug 08:00-20:00", "maxstay:conditional": "2 hours @ (08:00-18:00)"},
+        {"access": "customers"}, {"access": ""}, {"fee": ""}, {"fee": "yes"}, {"fee:conditional": "yes @ (Mo-Fr 08:00-17:00)"},
+        {"motorcar": "no"}, {"capacity": "6", "capacity:disabled": "6"}, {"description": "Visitors only, metered (8a.m.-5p.m., M-F)"},
+    ])]
+    lines.append(lines[-11])  # the same one twice
     # Joe's mapped again on the same spot, without hours, twice.
     lines += [osm(i, -77.2, T26, amenity="cafe", name="Joe's") for i in (7, 8)]
     src = os.path.join(d, "o.seq"); open(src, "w").write("\n".join("\x1e" + x for x in lines))
@@ -129,12 +138,16 @@ with tempfile.TemporaryDirectory() as d:
     out = os.path.join(d, "h.sqlite")
     b.state(argparse.Namespace(osm=src, poly=poly, chains=ch, out=out), zone_at=lambda *_: "America/New_York")
     db = sqlite3.connect(out)
-    eq(db.execute("SELECT count(*) FROM place").fetchone()[0], 9, "no parking lots, no doubles")
+    eq(db.execute("SELECT count(*) FROM place").fetchone()[0], 10, "parking lots only with hours, no doubles")
     rows = {n: (k, h, s, dd) for n, k, h, s, dd in db.execute("SELECT p.name, p.kind, w.hours, p.src, p.date FROM place p LEFT JOIN week w ON w.id = p.week")}
     e0 = db.execute("SELECT lat, lon, name, addr, src, date FROM ethanol_free ORDER BY lon DESC").fetchall()
+    parking = db.execute("SELECT * FROM free_parking ORDER BY lon DESC").fetchall()
     db.close()
     eq(e0, [(37.0, -78.0, "Cenex", "", 1, "2026-12-12"), (37.0, -78.2, "Bob's Gas", "", 0, None),
             (37.0002, -78.5, "Cenex", "1 Main St", 1, "2026-12-12")], "ethanol-free: on the map's station, chain's no wins, not mapped, not out of state")
+    eq(parking, [(37.0, -79.0, "Town Lot", "", "Parking lot", 40, 120, "|".join(["360-1320"] * 7)),
+                 (37.0, -79.01, "", "", "Street parking", None, 0, "daylight"),
+                 (37.0, -79.02, "", "", "Parking lot", None, -1, "limited")], "only parking that is surely free and public, once each")
     eq(rows["Sheetz"], ("Gas station", text("24/7"), 1, "2026-12-12"), "newer chain hours")
     eq(rows["Shell"], ("Gas station", "|".join(["360-1320"] * 7), 1, "2026-12-12"), "store hours stand in for the pumps")
     eq(rows["Joe's"], ("Cafe", "|".join(["420-900"] * 5) + "|x|x", 0, None), "OpenStreetMap only")

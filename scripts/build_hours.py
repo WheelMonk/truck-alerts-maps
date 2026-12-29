@@ -23,6 +23,10 @@ fuel:ethanol_free / fuel:e0 tags and the same chain pages (Sheetz, Buc-ee's, Gat
 A chain page that says no wins over an older map tag. Pure-Gas.org, the biggest list, is CC BY-NC (no commercial
 use), so it is not used.
 
+And the parking that is both free and open to the public (table free_parking), from OpenStreetMap's fee and access tags.
+Only places tagged with both count, and none that charge at some hours, take permits or are for a few kinds of drivers
+only. Most parking (about three in four) isn't tagged with either, so a spot that isn't listed may still be free.
+
 Usage:
   build_hours.py chains --out chains.jsonl.gz [--today 2026-12-22]
   build_hours.py state --osm places.geojsonseq --poly state.poly --chains chains.jsonl.gz --out business_hours.sqlite
@@ -421,6 +425,72 @@ def ethanol_free(osm, chain, rings):
     return sorted(set(rows), key=str)
 
 
+# ---------------------------------------------------------------- free public parking
+
+PARKING_KINDS = {"street_side": "Street parking", "lane": "Street parking", "on_kerb": "Street parking", "half_on_kerb": "Street parking",
+                 "shoulder": "Roadside parking", "layby": "Roadside pull-off", "multi-storey": "Parking garage",
+                 "underground": "Underground parking", "rooftop": "Rooftop parking"}
+NO_LIMIT, SOME_LIMIT = 0, -1
+# "Metered 8am-5pm", "Permit required", "Pay-to-Park": the free text says otherwise than the tags.
+_NOT_FREE = re.compile(r"\b(?:meter(?:ed|s)?|permits?|decals?|pay|paid|pay-by-plate|fees?|resident\w*|employees?|tenants?|customers?|guests?)\b", re.I)
+
+
+def is_free_public(t):
+    """Free and open to everyone with a car, at any hour, going by the tags."""
+    if t.get("amenity") != "parking" or t.get("fee") not in ("no", "free") or t.get("access") not in ("yes", "public", "permissive"):
+        return False
+    # Free or open only at some hours, or with a price: not something to promise.
+    if t.get("fee:conditional") or t.get("access:conditional") or t.get("charge"):
+        return False
+    if any(t.get(k) in ("no", "private", "permit", "customers") for k in ("motorcar", "motor_vehicle", "vehicle")):
+        return False
+    if any(t.get(k) == "yes" for k in ("disused", "abandoned", "construction")) or t.get("operational_status") == "closed":
+        return False
+    whole = spaces(t.get("capacity"))
+    if whole and whole in (spaces(t.get("capacity:" + k)) for k in ("disabled", "charging", "hgv", "bus", "motorcycle")):
+        return False  # every space is set aside
+    return not any(_NOT_FREE.search(t.get(k, "")) for k in ("description", "note"))
+
+
+def spaces(v):
+    return int(v) if re.fullmatch(r"[1-9]\d{0,4}", str(v or "").strip()) else None
+
+
+def stay_minutes(t):
+    """The longest stay in minutes, NO_LIMIT, SOME_LIMIT when there is one the app can't put in words, None when it isn't tagged."""
+    v, some = t.get("maxstay", "").strip().lower(), t.get("maxstay:conditional")
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*(minutes?|mins?|hours?|hrs?|h|days?|weeks?)", v)
+    if m and float(m[1]) > 0:
+        unit = {"m": 1, "h": 60, "d": DAY, "w": 7 * DAY}[m[2][0]]
+        return round(float(m[1]) * unit)
+    if some or v not in ("", "no", "none", "unlimited"):
+        return SOME_LIMIT
+    return NO_LIMIT if v else None
+
+
+def parking_hours(text):
+    """The week in the app's form, "daylight", "limited" when there are hours the app can't read, None when none are tagged."""
+    if not text:
+        return None
+    if re.fullmatch(r"(?:Mo-Su )?(?:sunrise|dawn) ?- ?(?:sunset|dusk)", text.strip()):
+        return "daylight"
+    week = parse(text, [])
+    return week_text(week) if week else "limited"
+
+
+def free_parking(path):
+    """Rows (lat, lon, name, address, kind, spaces, longest stay, hours)."""
+    seen, rows = set(), set()
+    for t, _, (lat, lon) in read_features(path):
+        key = (t.get("@type"), str(t.get("@id")))
+        if not is_free_public(t) or key in seen:
+            continue
+        seen.add(key)  # a closed way can come out as a line and as an area
+        rows.add((round(lat, 6), round(lon, 6), t.get("name", ""), address_of(t), PARKING_KINDS.get(t.get("parking"), "Parking lot"),
+                  spaces(t.get("capacity")), stay_minutes(t), parking_hours(t.get("opening_hours"))))
+    return sorted(rows, key=str)
+
+
 # ---------------------------------------------------------------- one state
 
 def read_poly(path):
@@ -550,7 +620,7 @@ def zone_finder():
     return lambda lat, lon: tf.timezone_at(lat=lat, lng=lon)
 
 
-def write(path, places, free, zone_at, built):
+def write(path, places, free, parking, zone_at, built):
     if os.path.exists(path):
         os.remove(path)
     db = sqlite3.connect(path)
@@ -563,6 +633,8 @@ def write(path, places, free, zone_at, built):
                            addr TEXT NOT NULL, week INTEGER, zone INTEGER NOT NULL, src INTEGER NOT NULL, date TEXT);
         CREATE TABLE ethanol_free(lat REAL NOT NULL, lon REAL NOT NULL, name TEXT NOT NULL, addr TEXT NOT NULL,
                                   src INTEGER NOT NULL, date TEXT);
+        CREATE TABLE free_parking(lat REAL NOT NULL, lon REAL NOT NULL, name TEXT NOT NULL, addr TEXT NOT NULL, kind TEXT NOT NULL,
+                                  spaces INTEGER, stay INTEGER, hours TEXT);
     """)
     weeks, zones, rows = {}, {}, []
     for o in places:
@@ -577,6 +649,8 @@ def write(path, places, free, zone_at, built):
     db.executemany("INSERT INTO zone VALUES (?,?)", [(i, t) for t, i in zones.items()])
     db.executemany("INSERT INTO place(lat, lon, name, kind, addr, week, zone, src, date) VALUES (?,?,?,?,?,?,?,?,?)", rows)
     db.executemany("INSERT INTO ethanol_free VALUES (?,?,?,?,?,?)", free)
+    db.executemany("INSERT INTO free_parking VALUES (?,?,?,?,?,?,?,?)", parking)
+    db.execute("CREATE INDEX free_parking_lat ON free_parking(lat)")
     db.execute("CREATE INDEX place_lat ON place(lat)")
     db.executemany("INSERT INTO meta VALUES (?,?)", [("format", "1"), ("built", built), ("rows", str(len(rows)))])
     db.commit()
@@ -603,11 +677,13 @@ def state(args, zone_at=None):
         how["no hours" if o["final"] is None and not both else "conflict, not listed" if o["final"] is None else
             ("both, " if both else "one source, ") + ("OpenStreetMap", "chain page", "strictest of both")[o["src"]] + (" dated" if o["date"] else " undated")] += 1
     free = ethanol_free(osm, chain_free, rings)
-    write(args.out, osm, free, zone_at or zone_finder(), dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d"))
+    parking = free_parking(args.osm)
+    write(args.out, osm, free, parking, zone_at or zone_finder(), dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d"))
     total, listed = len(osm), sum(o["final"] is not None for o in osm)
     print(f"{total:,} places, {listed:,} with hours ({100 * listed / max(1, total):.0f}%), {os.path.getsize(args.out) / 1e6:.1f} MB")
     src = collections.Counter(r[4] for r in free)
     print(f"  ethanol-free gas: {len(free):,} stations ({src[SRC_CHAIN]:,} from chain pages, {src[SRC_OSM]:,} from OpenStreetMap)")
+    print(f"  free public parking: {len(parking):,}")
     for k, v in how.most_common():
         print(f"  {k}: {v:,}")
     per = collections.defaultdict(lambda: [0, 0])
