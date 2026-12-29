@@ -52,16 +52,78 @@ ny = b.new_york_agencies([{"police_agency": "TOWN OF CHESTER PD", "court": "Oran
                           {"police_agency": "SIDNEY STATE POLICE", "court": "Delaware County", "n": "50"}])
 assert ny == [b.Agency("cousub", "Chester", "Orange", 10)], ny
 
+# ---- Texas: cells with the address last, a title row first
+def tx_row(cells):
+    return "<row>" + "".join(f'<c s="8" t="inlineStr" r="{c}3"><is><t xml:space="preserve">{v}</t></is></c>' for c, v in cells.items()) + "</row>"
+
+
+tx_head = {"E": "YEAR", "I": "Department", "K": "County", "M": "Total Stops", "O": "Citation", "Q": "Citation and arrest"}
+tx = [dict(zip(tx_head, v)) for v in (("2025", "CUT &amp; SHOOT POLICE DEPT.", "MONTGOMERY", "50", "30", "1"),
+                                      ("2025", "HARRIS CO. CONST. PCT. 4", "HARRIS", "90", "80", "0"),
+                                      ("2025", "HOLIDAY LAKES POLICE DEPT.", "BRAZORIA", "-437", "-240", "0"),
+                                      ("2025", "TEXAS DEPT. OF PUBLIC SAFETY ", "TRAVIS", "9", "9", "0"))]
+xml = "<sheetData>" + "".join(map(tx_row, [{"A": "Racial profiling"}, tx_head, *tx])) + "</sheetData>"
+agencies, years = b.texas_agencies(b.xlsx_records(io.BytesIO(xml.encode())))
+assert years == {2025}
+assert agencies == [b.Agency("place", "Cut and Shoot", "Montgomery", 31), b.Agency("county", "Harris", None, 80)], agencies
+for name, want in {"COLLEGE STATION POLICE DEPT. ": "College Station", "UNIVERSITY PARK POLICE DEPT.": "University Park",
+                   "PORT ARTHUR POLICE DEPT.": "Port Arthur", "HIGHLAND PARK D.P.S.": "Highland Park", "TOWN OF CROSS ROADS POLICE DEPT.": "Cross Roads",
+                   "CARRIZO SPRINGS MARSHALL'S OFFICE": "Carrizo Springs", "WEST UNIV. PLACE POLICE DEPT.": "West University Place",
+                   "PORT OF GALVESTON POLICE DEPT.": None, "TEXAS A & M UNIV. POLICE DEPT.": None, "DALLAS ISD POLICE DEPT.": None,
+                   "COCKRELL HILL FIRE MARSHAL'S OFFICE": None, "UNIV. OF TEXAS SYSTEM POLICE DEPT.": None}.items():
+    got = b.texas_agency(name, "X")
+    assert (got and got[1]) == want, (name, got)
+
+# ---- Missouri: the text of its PDF
+mo = """Table 4: Number of Stops by Race for {}
+                         Total   White
+ All Stops               {}      10
+ Citation                {}      5
+Table 5: Rates by Race
+"""
+agencies, stops = b.missouri_agencies(mo.format("Ladue Police Dept", 100, 40) + mo.format("Boone Co Sheriff\u2019s Dept", 50, 20)
+                                      + mo.format("Missouri State Highway Patrol", 900, 300))
+assert stops == 1050 and agencies == [b.Agency("place", "Ladue", None, 40), b.Agency("county", "Boone", None, 20)], (stops, agencies)
+assert b.missouri_agency("University City Police Dept") == ("place", "University City")
+assert b.missouri_agency("University of Missouri-Columbia Police Dept") is None
+
+# ---- Connecticut: one row per stop
+ct = [{"Department Name": n, "InterventionDispositionCode": c} for n, c in
+      (("Derby", "I"), ("Derby", "M"), ("Derby", "W"), ("CSP Troop A", "I"), ("Groton City", "I"), ("Yale University", "I"))]
+assert b.connecticut_agencies(ct) == [b.Agency("cousub", "Derby", None, 2), b.Agency("place", "Groton", None, 1)]
+
+# ---- California: a workbook inside a zip, text in shared strings
+with tempfile.TemporaryDirectory() as d:
+    words = ["AGENCY_NAME", "REASON_FOR_STOP", "ROS_CITATION", "BUENA PARK PD", "UC-DAVIS PD"]
+    rows = [(0, 1, 2)] + [(3, 1, 1)] * 2 + [(3, 2, 1), (3, 1, 0), (4, 1, 1)]
+    book = io.BytesIO()
+    with zipfile.ZipFile(book, "w") as z:
+        z.writestr("xl/sharedStrings.xml", "<sst>" + "".join(f"<si><t>{w}</t></si>" for w in words) + "</sst>")
+        z.writestr("xl/worksheets/sheet1.xml", "<sheetData>" + "".join(
+            f'<row r="{i}">' + "".join(f'<c r="{c}{i}"{" t=" + chr(34) + "s" + chr(34) if c == "A" or i == 1 else ""}><v>{v}</v></c>'
+                                       for c, v in zip("ABC", r)) + "</row>" for i, r in enumerate(rows, 1)) + "</sheetData>")
+    path = os.path.join(d, "ca.zip")
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("Orange.xlsx", book.getvalue())
+    counts = b.california_county((path, "Orange.xlsx"))
+assert counts["BUENA PARK PD", "1", "1"] == 2 and sum(counts.values()) == 5, counts
+assert b.california_agencies(counts) == [b.Agency("place", "Buena Park", None, 2)]
+for name, want in {"VENTURA PD": ("place", "San Buenaventura (Ventura)"), "KERN CO SO": ("county", "Kern"), "KENSINGTON PD": None,
+                   "KERN HIGH SCHOOL DIST PD": None, "SAN DIEGO HARBOR PD": None}.items():
+    assert b.california_agency(name) == want, (name, b.california_agency(name))
+
 # ---- outlines and rating: a county with a town in it, and a second town of the same name elsewhere
 rec = {"STATEFP": "36"}
 layers = {"county": [({**rec, "NAME": "Orange", "LSAD": "06"}, box(0, 40, 1)), ({**rec, "NAME": "Warren", "LSAD": "06"}, box(2, 40, 1))],
           "place": [({**rec, "NAME": "Chester", "LSAD": "47"}, box(0.4, 40.4, 0.1)), ({**rec, "NAME": "Chester", "LSAD": "57"}, box(2, 40, 0.1)),
+                    ({**rec, "NAME": "La Due", "LSAD": "25"}, box(2.8, 40.1, 0.05)), ({**rec, "NAME": "Ladue", "LSAD": "25"}, box(2.7, 40.1, 0.05)),
                     ({**rec, "NAME": "Mount Kisco", "LSAD": "47"}, box(2.5, 40.5, 0.1))],
           "cousub": [({**rec, "NAME": "Chester", "LSAD": "43", "NAMELSADCO": f"{c} County"}, box(x, 40.2, 0.4)) for c, x in (("Orange", 0.2), ("Warren", 2.2))]}
 out = b.Outlines("36", layers)
 assert out.find(b.Agency("cousub", "Chester", "Warren", 1))[2].bounds[0] == 2.2
 assert out.find(b.Agency("cousub", "Chester", None, 1)) is None  # two of them: don't guess
 assert out.find(b.Agency("place", "Chester", "Orange", 1))[2].bounds[0] == 0.4
+assert out.find(b.Agency("place", "Ladue", None, 1))[2].bounds[0] == 2.7  # not La Due
 
 
 def road(lon, lat, daily):

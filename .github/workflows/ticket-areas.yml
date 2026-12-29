@@ -1,15 +1,16 @@
 name: Ticket areas
 
 # Towns and counties whose own police write at least twice their state's average traffic tickets per mile driven,
-# for the app's heavy-ticketing map layer. scripts/build_ticket_areas.py reads each state's official counts and the
+# for the app's spoken heavy-ticketing alerts. scripts/build_ticket_areas.py reads each state's official counts and the
 # federal traffic counts (FHWA HPMS), and puts these in release "ticket-areas":
 #   ticket-areas-<state>.json.gz   the areas and their outlines, one small file per state
 #   ticket-areas-index.json        the data year and counts per state
-# Only states that publish real counts by police department are covered: Virginia and New York so far. Phones
-# download the files of the states they have maps for.
+# Only states that publish real counts by police department are covered: Virginia, New York,
+# Texas, Missouri, Connecticut and California so far. Phones download the files of the states they have maps for.
 #
-# New York's newest full year is picked up by itself. Virginia puts each year's report at a new address every
-# autumn: change VA_YEAR and VA_URL in the script, then this runs. The figures behind every area, listed or not,
+# The newest year is picked up by itself except for two states, which put each year's report at a new address:
+# change VA_YEAR and VA_URL (Virginia, every autumn) and TX_YEAR and TX_URL (Texas, every spring) in the script,
+# then this runs. The figures behind every area, listed or not,
 # are in the run's "ticket-areas-report" file.
 # Doesn't touch the map pack manifests, so it has its own queue.
 #
@@ -38,7 +39,7 @@ jobs:
     permissions:
       contents: write
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -46,6 +47,7 @@ jobs:
 
       - name: Build
         run: |
+          command -v pdftotext || { sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils; }
           python3 -m venv /tmp/venv
           /tmp/venv/bin/pip install --quiet numpy==2.3.5 shapely==2.2.0
           /tmp/venv/bin/python scripts/test_build_ticket_areas.py
@@ -63,8 +65,9 @@ jobs:
         env:
           NOTES: >-
             Towns and counties whose own police write at least twice their state's average traffic tickets per mile
-            driven, one file per state. Counts from Virginia DCJS (Community Policing Act traffic stop data) and the
-            New York State DMV; traffic from FHWA HPMS; outlines from the US Census Bureau.
+            driven, one file per state. Counts from Virginia DCJS (Community Policing Act traffic stop data) the
+            New York State DMV, the Texas Commission on Law Enforcement, the Missouri Attorney General, the Connecticut
+            Racial Profiling Prohibition Project and CTData Collaborative, and California DOJ OpenJustice; traffic from FHWA HPMS; outlines from the US Census Bureau.
             State police tickets aren't counted. The app downloads its states' files by itself.
         run: |
           gh release view ticket-areas >/dev/null 2>&1 || gh release create ticket-areas --latest=false \

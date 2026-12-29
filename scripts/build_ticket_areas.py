@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Towns and counties whose own police write far more traffic tickets than is normal for their state,
-for the app's heavy-ticketing map layer. One small file per state.
+for the app's spoken heavy-ticketing alerts. One small file per state.
 
 Tickets, one full calendar year, by the police department that wrote them (states with real counts only):
   * Virginia: DCJS "Driver Pre-aggregated Dataset" (Appendix U of the yearly Community Policing Act traffic
@@ -9,11 +9,18 @@ Tickets, one full calendar year, by the police department that wrote them (state
     Only the agency and the outcome are read, nothing about drivers.
   * New York: NYS DMV "Traffic Tickets Issued: Four Year Window" (data.ny.gov q4hy-kbtf), counted by agency
     and court on their server. One stop can give several tickets.
-The two states count differently, so an area is only ever compared with its own state.
+  * Texas: TCOLE racial profiling reports, one row per agency with its stops by outcome. Exempt agencies make none.
+  * Missouri: the Attorney General's Vehicle Stops Report, one table per agency in a PDF (needs pdftotext).
+  * Connecticut: CTData's traffic stop repository, one row per stop. Infractions and misdemeanor summonses count.
+  * California: DOJ's RIPA stop data, one row per person stopped, in one workbook per county. Traffic stops with a
+    citation count. The newest year comes out a year late.
+All but New York count stops that ended in a ticket. The states' rules and habits differ, so an area is only ever
+compared with its own state.
 
 How an area is rated:
   1. Town, village and city police are matched to their Census outline, sheriffs and county police to their
-     county. State police, campus, airport, park and transit police are left out: they don't cover one town.
+     county, and so are Texas's constables. State police, campus, airport, park and transit police are left out:
+     they don't cover one town.
   2. Each area's daily miles driven come from FHWA HPMS, the traffic counts the crash hotspots use (all roads
      but local streets). A county's miles are the whole county's, since its officers may work all of it.
   3. The state's average is all those tickets over all the state's miles. An area is listed when
@@ -30,7 +37,7 @@ Writes to --out:
 A county's rings leave out the towns inside it that have their own police (even-odd, so holes work).
 
     python3 scripts/build_ticket_areas.py --out out --work work [--states virginia,new-york] [--report report.csv]
-Needs numpy and shapely.
+Needs numpy, shapely and pdftotext (poppler-utils).
 """
 import argparse
 import collections
@@ -38,11 +45,16 @@ import concurrent.futures
 import csv
 import gzip
 import html
+import io
 import json
+import multiprocessing
 import os
 import re
+import shutil
+import subprocess
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
@@ -63,6 +75,13 @@ VA_YEAR = 2025
 VA_URL = ("https://www.dcjs.virginia.gov/sites/dcjs.virginia.gov/files/publications/research/pedestrian/2026/"
           "Traffic%20Report/Appendix%20U%202026%20Driver%20Pre-aggregated%20Dataset.xlsx")
 NY_URL = "https://data.ny.gov/resource/q4hy-kbtf.json"
+TCOLE_PAGE = "https://www.tcole.texas.gov/content/racial-profiling-reports"
+# So does TCOLE: this one is changed by hand every spring.
+TX_YEAR = 2025
+TX_URL = "https://www.tcole.texas.gov/document/racial-profiling-public-2.xlsx"
+MO_URL = "https://ago.mo.gov/wp-content/uploads/{y}-VSR-Agency-Specific-Reports.pdf"
+CT_URL = "https://raw.githubusercontent.com/CT-Data-Collaborative/connecticut-traffic-stops/main/{y}/{y}_All_Departments.csv.zip"
+CA_SITE = "https://data-openjustice.doj.ca.gov"
 
 CENSUS = "https://www2.census.gov/geo/tiger/GENZ{y}/shp/cb_{y}_us_{layer}_500k.zip"
 
@@ -77,7 +96,7 @@ def log(*a):
 
 # ---------- Virginia ----------
 
-CELL = re.compile(rb'<c r="([A-Z]+)\d+"[^>]*?(?:/>|>(?:<is><t[^>]*>(.*?)</t></is>|<v>(.*?)</v>)?</c>)', re.S)
+CELL = re.compile(rb'<c (?:[a-z]+="[^"]*" )*?r="([A-Z]+)\d+"[^>]*?(?:/>|>(?:<is><t[^>]*>(.*?)</t></is>|<v>(.*?)</v>)?</c>)', re.S)
 
 
 def xlsx_records(f, chunk=1 << 22):
@@ -219,7 +238,272 @@ def new_york(work):
             "source": f"New York State DMV, Traffic Tickets Issued, {year}", "url": "https://data.ny.gov/d/q4hy-kbtf"}
 
 
-STATES = {"virginia": (51, virginia), "new-york": (36, new_york)}
+# ---------- Texas ----------
+
+# Departments whose name isn't their city's, and ones that cover no city of their own (None).
+TX_NAMES = {
+    "SPRING VALLEY POLICE DEPT.": ("place", "Spring Valley Village"),
+    "ROSE POLICE DEPT.": ("place", "Rose City"),
+    "CUT & SHOOT POLICE DEPT.": ("place", "Cut and Shoot"),
+    "SUNRISE BEACH POLICE DEPT.": ("place", "Sunrise Beach Village"),
+    "WEST UNIV. PLACE POLICE DEPT.": ("place", "West University Place"),
+    "PECOS POLICE DEPT.": ("place", "Town of Pecos"),
+    "MEMORIAL VILLAGES POLICE DEPT.": None,  # three small cities together
+    "SAN ANTONIO PARK POLICE": None,
+    "TEXAS MEDICAL CENTER POLICE DEPT.": None,
+}
+TX_NOT_LOCAL = re.compile(r"\b(C?ISD|SCHOOL|UNIV|UNIVERSITY(?! PARK)|COLLEGE(?! STATION)|AIRPORT|RAILROAD|TRANSIT|HOSPITAL|MEDICAL|"
+                          r"PORT (?:OF|AUTHORITY)|WATER DIST|DIST|FIRE|PARK RANGER|TRIBE|TEXAS DEPT|TEXAS TECH|TSTC|A ?& ?M|"
+                          r"ELM RIDGE|PORT MANSFIELD|WATER SUPPLY|METRO|SEMINARY|TEXAS LUTHERAN)\b")
+
+
+def texas_agency(name, county):
+    """(kind, place, county) of a Texas agency, or None for state, school, airport and other police."""
+    n = re.sub(r"\s+", " ", name).strip().upper()
+    if n in TX_NAMES:
+        return TX_NAMES[n] and (*TX_NAMES[n], county.title())
+    if m := re.match(r"(.+?) (?:CO\.|COUNTY) (?:SHERIFF|CONST)", n):  # precinct constables work the county like its sheriff
+        return "county", m[1].title(), None
+    m = re.match(r"(?:(?:CITY|TOWN|VILLAGE) OF )?(.+?) (?:(?:CITY )?MARSHALL?\b|POLICE\b|D\.P\.S\.|DEPT\. OF PUBLIC SAFETY|PUBLIC SAFETY DEP)", n)
+    if not m or TX_NOT_LOCAL.search(n):
+        return None
+    return "place", m[1].title(), county.title()
+
+
+def texas_agencies(rows):
+    """[Agency] and the years from TCOLE's sheet, whose third row has the column names."""
+    rows = ({k: html.unescape(v.decode()).strip() for k, v in r.items()} for r in rows)
+    head = next({v: k for k, v in r.items() if v} for r in rows if "Department" in r.values())
+    out, years = [], set()
+    for r in rows:
+        if not r.get(head["Department"]):
+            continue
+        years.add(int(r[head["YEAR"]]))
+        n, stops = (sum(int(float(r.get(head[c]) or 0)) for c in cols) for cols in (("Citation", "Citation and arrest"), ("Total Stops",)))
+        key = texas_agency(r[head["Department"]], r[head["County"]])
+        if key and not 0 <= n <= stops:  # a few reports have negative or impossible numbers
+            log(f"  skipped, impossible numbers: {r[head['Department']]} ({n} of {stops})")
+        elif key and n:
+            out.append(Agency(*key, n))
+    return out, years
+
+
+def texas(work):
+    with zipfile.ZipFile(fetch([TX_URL], os.path.join(work, f"tx-stops-{TX_YEAR}.xlsx"))) as z:
+        with z.open("xl/worksheets/sheet1.xml") as f:
+            agencies, years = texas_agencies(xlsx_records(f))
+    if years != {TX_YEAR}:
+        raise ValueError(f"Texas's file covers {years}, not {TX_YEAR}")
+    if sum(a.tickets for a in agencies) < 1_000_000:
+        raise ValueError("Texas's file has too few citations; its columns may have changed")
+    return {"year": TX_YEAR, "counts": "stops", "agencies": agencies,
+            "source": f"Texas Commission on Law Enforcement, racial profiling reports, {TX_YEAR}", "url": TCOLE_PAGE}
+
+
+# ---------- Missouri ----------
+
+def newest(url, path):
+    """(year, file) of the newest year published at an address with the year in it."""
+    this = time.gmtime().tm_year
+    for y in range(this, this - 4, -1):
+        try:
+            urllib.request.urlopen(urllib.request.Request(url.format(y=y), headers={"User-Agent": UA}, method="HEAD"), timeout=60).close()
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                raise
+            continue
+        return y, fetch([url.format(y=y)], path.format(y=y))
+    raise IOError(f"nothing published at {url}")
+
+
+MO_NAMES = {
+    "UCM Police Dept": None, "UCM-Dept of Public Safety": None,  # a university
+    "Country Club Village Police Dept": ("place", "Country Club"),
+}
+MO_NOT_LOCAL = re.compile(r"\b(Univ|University|College|Schools?|Airport|Railroad|RR|Parks and|Park Rangers|Rangers|State|National|Conservation|Capitol|"
+                          r"Cooperative|Railway|Kansas City Ltd|Missouri)\b")
+
+
+def missouri_agency(name):
+    """(kind, place) of a Missouri agency, or None."""
+    n = re.sub(r"\s+", " ", name.replace("\u2019", "'")).strip()
+    if n in MO_NAMES:
+        return MO_NAMES[n]
+    if m := re.fullmatch(r"(.+?) Co(?:unty)? (?:Sheriff's|Police) Dept", n):
+        return "county", m[1]
+    if n != "University City Police Dept" and MO_NOT_LOCAL.search(n):
+        return None
+    m = re.fullmatch(r"(?:City of )?(.+?)(?:[ -]Dept of Public Safety| Police Dept)?", n)
+    return "place", re.sub(r"^(St Louis|Kansas) City$", lambda c: "St Louis" if c[1] == "St Louis" else c[0], m[1])
+
+
+def missouri_agencies(text):
+    """[Agency] and all stops from the report's text: Table 4 of each agency has its stops and citations."""
+    out, stops = [], 0
+    for m in re.finditer(r"Table 4: Number of Stops by Race for (.+?)\n(.*?)(?=Table 5:)", text, re.S):
+        everyone = {k: int(v) for k, v in re.findall(r"^ *(All Stops|Citation) {2,}(\d+)", m[2], re.M)}
+        stops += everyone["All Stops"]
+        key = missouri_agency(m[1])
+        if key and everyone["Citation"]:
+            out.append(Agency(*key, None, everyone["Citation"]))
+    return out, stops
+
+
+def missouri(work):
+    year, pdf = newest(MO_URL, os.path.join(work, "mo-stops-{y}.pdf"))
+    text = subprocess.run(["pdftotext", "-layout", pdf, "-"], check=True, capture_output=True, text=True).stdout
+    agencies, stops = missouri_agencies(text)
+    if stops < 700_000:
+        raise ValueError("Missouri's report has too few stops; its layout may have changed")
+    return {"year": year, "counts": "stops", "agencies": agencies,
+            "source": f"Missouri Attorney General, Vehicle Stops Report, {year}", "url": "https://ago.mo.gov/get-help/vehicle-stops-report/"}
+
+
+# ---------- Connecticut ----------
+
+CT_NAMES = {"Groton City": ("place", "Groton"), "Groton Long Point": ("place", "Groton Long Point"), "Groton Town": ("cousub", "Groton"),
+            "Winsted": ("cousub", "Winchester"),
+            "Willimantic": None}  # a part of the town of Windham with no outline of its own
+CT_NOT_LOCAL = re.compile(r"CSP|[A-Z]{4,}|DMV|MTA|Capitol|Tribal|University|Yale|State")
+
+
+def connecticut_agencies(rows):
+    """[Agency] from one row per stop. "I" is an infraction ticket, "M" a misdemeanor summons."""
+    tickets = collections.Counter(r["Department Name"] for r in rows if r["InterventionDispositionCode"] in ("I", "M"))
+    out = []
+    for name, n in tickets.items():
+        key = CT_NAMES[name] if name in CT_NAMES else None if CT_NOT_LOCAL.search(name) else ("cousub", name)
+        if key:
+            out.append(Agency(*key, None, n))
+    return out
+
+
+def connecticut(work):
+    year, path = newest(CT_URL, os.path.join(work, "ct-stops-{y}.csv.zip"))
+    with zipfile.ZipFile(path) as z, z.open(z.namelist()[0]) as f:
+        agencies = connecticut_agencies(csv.DictReader(io.TextIOWrapper(f, "utf-8-sig", errors="replace")))
+    if sum(a.tickets for a in agencies) < 50_000:
+        raise ValueError("Connecticut's file has too few tickets; its columns may have changed")
+    return {"year": year, "counts": "stops", "agencies": agencies,
+            "source": f"Connecticut Racial Profiling Prohibition Project and CTData Collaborative, traffic stops, {year}",
+            "url": "https://www.ctdata.org/connecticut-traffic-stops-data-download/"}
+
+
+# ---------- California ----------
+
+CA_COLUMNS = ("AGENCY_NAME", "REASON_FOR_STOP", "ROS_CITATION")
+CA_NAMES = {
+    "LAPD": ("place", "Los Angeles"),
+    "VENTURA PD": ("place", "San Buenaventura (Ventura)"),
+    "PASO ROBLES PD": ("place", "El Paso de Robles (Paso Robles)"),
+    "S. SAN FRANCISCO PD": ("place", "South San Francisco"),
+    "W. SACRAMENTO PD": ("place", "West Sacramento"),
+    "CARMEL PD": ("place", "Carmel-by-the-Sea"),
+    "MT. SHASTA PD": ("place", "Mount Shasta"),
+    "ANGELS CAMP PD": ("place", "Angels"),
+    "SONOMA SHERIFF": ("county", "Sonoma"),
+    "TRINITY CO SHERIFF": ("county", "Trinity"),
+    "CENTRAL MARIN POLICE AUTHORITY": None,  # Corte Madera, Larkspur and San Anselmo together
+    # Not incorporated, so no outline: their tickets aren't rated.
+    "KENSINGTON PD": None, "BROADMOOR PD": None, "LAKE SHASTINA PD": None, "BEAR VALLEY POLICE DEPT": None,
+    "STALLION SPRINGS PD": None,
+}
+CA_NOT_LOCAL = re.compile(r"\b(COLLG|COLLEGEPD|COLLEGE|COLLEGES|COLL|COL|CCD|CC|JR|UNIV|UNIVERSITY|UC|CSU|ST UNIV|STATE|ACADEMY|USD|UNIF|SCH|SCHOOLS?|SCHL|AIRPORTS?|"
+                          r"PARKS|PARK RANGERS|REC|REG|AIRPORT|PORT DISTRICT|LA PORT|HARBOR|HOUSING|BART|WATER|DA|WELFARE?|MARSHAL|TWIN RIVERS)\b")
+
+
+def california_agency(name):
+    """(kind, place) of a California agency, or None."""
+    n = re.sub(r"\s+", " ", html.unescape(name)).strip().upper()
+    if n in CA_NAMES:
+        return CA_NAMES[n]
+    if CA_NOT_LOCAL.search(n):
+        return None
+    if m := re.match(r"(.+?) (?:CO|COUNTY) (?:SO|SD|SHERIFF)\b", n):
+        return "county", m[1].title()
+    m = re.match(r"(.+?) (?:DISTRICT PD|PD|DPS|POLICE DEP|DEPARTMENT OF PUBLIC S)", n)
+    return ("place", m[1].title()) if m else None
+
+
+def shared_strings(book, want=None):
+    """{number: text} of a workbook's shared strings: the wanted ones, or the first few hundred (the header's)."""
+    out, i, buf = {}, 0, b""
+    with book.open("xl/sharedStrings.xml") as f:
+        while more := f.read(1 << 22):
+            *items, buf = (buf + more).split(b"</si>")
+            for s in items:
+                if i in want if want is not None else i < 400:
+                    out[i] = html.unescape(b"".join(re.findall(rb"<t[^>]*>(.*?)</t>", s, re.S)).decode())
+                i += 1
+            if want is None and i >= 400:
+                break
+    return out
+
+
+def california_county(job):
+    """Counter of (agency, reason for stop, cited) in one county's workbook. Only those three columns are read."""
+    path, member = job
+    counts = collections.Counter()
+    with zipfile.ZipFile(path) as z, z.open(member) as raw, zipfile.ZipFile(raw) as book:
+        header = {v: k for k, v in shared_strings(book).items()}
+        for sheet in (n for n in book.namelist() if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", n)):
+            cells, buf = None, b""
+            with book.open(sheet) as f:
+                while more := f.read(1 << 22):
+                    *rows, buf = (buf + more).split(b"</row>")
+                    for row in rows:
+                        if cells is None:
+                            at = {int(v): k for k, v in re.findall(rb'<c r="([A-Z]+)1"[^>]*><v>(\d+)</v>', row)}
+                            cells = [re.compile(rb'<c r="' + at[header[c]] + rb'\d+"[^>]*><v>(.*?)</v>') for c in CA_COLUMNS]
+                            continue
+                        counts[tuple(m[1] if (m := c.search(row)) else b"" for c in cells)] += 1
+        names = shared_strings(book, {int(k[0]) for k in counts if k[0]})
+    out = collections.Counter()
+    for (agency, reason, cited), n in counts.items():
+        out[names[int(agency)] if agency else "", reason.decode(), cited.decode()] += n
+    return out
+
+
+def california_agencies(counts):
+    """[Agency]: reason 1 is a traffic violation."""
+    out = []
+    for (agency, reason, cited), n in counts.items():
+        key = california_agency(agency) if reason == "1" and cited == "1" else None
+        if key:
+            out.append(Agency(*key, None, n))
+    return out
+
+
+def california(work):
+    listing = CA_SITE + "/jsonapi/file/file?" + urllib.parse.urlencode({
+        "filter[filename][operator]": "CONTAINS", "filter[filename][value]": "ripa-stop-data", "sort": "-created", "page[limit]": 50})
+    with urllib.request.urlopen(urllib.request.Request(listing, headers={"User-Agent": UA}), timeout=120) as r:
+        files = [f["attributes"] for f in json.load(r)["data"]]
+    years = {}
+    for f in files:  # newest upload first; a year can be uploaded again with corrections
+        if m := re.fullmatch(r"ripa-stop-data-(\d{4})\.zip", f["filename"], re.I):
+            years.setdefault(int(m[1]), f["uri"]["url"])
+    year = max(years)
+    path = os.path.join(work, f"ca-stops-{year}.zip")
+    if not os.path.exists(path):  # 2 GB: straight to the disk
+        with urllib.request.urlopen(urllib.request.Request(CA_SITE + years[year], headers={"User-Agent": UA}), timeout=300) as r:
+            with open(path + ".tmp", "wb") as f:
+                shutil.copyfileobj(r, f, 1 << 20)
+        os.replace(path + ".tmp", path)
+    with zipfile.ZipFile(path) as z:  # the biggest first; the Highway Patrol's own files aren't needed
+        books = [i.filename for i in sorted(z.infolist(), key=lambda i: -i.file_size) if i.filename.endswith(".xlsx") and "CHP" not in i.filename]
+    counts = collections.Counter()
+    with multiprocessing.get_context("spawn").Pool() as pool:
+        for c in pool.imap_unordered(california_county, [(path, b) for b in books]):
+            counts.update(c)
+    if len(books) < 58 or sum(counts.values()) < 2_000_000:
+        raise ValueError("California's files have too few stops; they may have changed")
+    return {"year": year, "counts": "stops", "agencies": california_agencies(counts),
+            "source": f"California DOJ OpenJustice, RIPA stop data, {year}", "url": "https://openjustice.doj.ca.gov/data"}
+
+
+STATES = {"virginia": (51, virginia), "new-york": (36, new_york), "texas": (48, texas), "missouri": (29, missouri),
+          "connecticut": (9, connecticut), "california": (6, california)}
 
 
 # ---------- outlines ----------
@@ -274,6 +558,8 @@ class Outlines:
             hits = self.places.get(n, [])
         else:
             hits = [self.cousubs[n, county]] if (n, county) in self.cousubs else [v for k, v in self.cousubs.items() if k[0] == n]
+        if len(hits) > 1:  # Ladue and La Due, Missouri
+            hits = [h for h in hits if h[0].lower() == a.name.lower()] or hits
         if len(hits) > 1 and county in self.counties:
             home = self.shape("county", *self.counties[county])
             hits = [h for h in hits if self.shape(a.kind, *h).representative_point().within(home)]
