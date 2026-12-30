@@ -75,11 +75,16 @@ jobs:
           mkdir -p work
           gh release download "pack-$REGION" -p "$REGION.json" -D work
           # The routing tiles the app uses now, whatever this build of them is called.
-          jq -r '.files[] | select(.path == "valhalla_tiles.tar") | .parts[]' "work/$REGION.json" > work/parts.txt
+          jq -r '.files[] | select(.path | startswith("valhalla_tiles.")) | .parts[]' "work/$REGION.json" > work/parts.txt
           test -s work/parts.txt
           while read -r p; do
             gh release download "pack-$REGION" -p "$p" -O - >> work/routing.tar
           done < work/parts.txt
+          # Zipped since 2027.
+          if jq -e '.files[] | select(.path == "valhalla_tiles.zip")' "work/$REGION.json" >/dev/null; then
+            mv work/routing.tar work/routing.zip
+            unzip -p work/routing.zip valhalla_tiles.tar > work/routing.tar && rm work/routing.zip
+          fi
           /tmp/venv/bin/python scripts/build_speed_limits.py --state "$REGION" --routing work/routing.tar \
             --out work/speed_limits.bin --work work | tee work/log.txt
           { echo "### $REGION"; echo '```'; cat work/log.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
