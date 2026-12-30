@@ -1,0 +1,64 @@
+name: Hospitals
+
+# Which hospitals have an emergency room, for the app's "find a hospital" voice command. scripts/build_hospitals.py reads
+# Medicare's public hospital list (no key) and puts these in release "hospitals":
+#   hospitals.txt.gz       every hospital with yes or no and its position, one small file for the whole country
+#   hospitals-index.json   counts
+# Phones download it about once a month.
+# Doesn't touch the map pack manifests, so it has its own queue.
+#
+# Pushing a claude/** branch that changes the script or this file runs a test build (no publishing).
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "30 12 4 * *"
+  push:
+    branches: ["main", "claude/**"]
+    paths:
+      - scripts/build_hospitals.py
+      - scripts/test_build_hospitals.py
+      - .github/workflows/hospitals.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hospitals
+  cancel-in-progress: false
+
+jobs:
+  build:
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Build
+        run: |
+          python3 scripts/test_build_hospitals.py
+          python3 scripts/build_hospitals.py --out out --work work
+
+      - name: Summary
+        run: |
+          cat out/hospitals-index.json
+          ls -l out
+          # A look at the two Delaware kinds: rehabilitation and psychiatric hospitals should say no.
+          zcat out/hospitals.txt.gz | awk -F'\t' '$4 == "DE"'
+
+      - name: Publish
+        if: github.ref == 'refs/heads/main'
+        env:
+          NOTES: >-
+            Whether each US hospital registered with Medicare has emergency services, from Medicare's public Hospital General
+            Information, with positions from the Census Bureau's geocoder. Not every hospital is listed.
+            The app downloads the file by itself.
+        run: |
+          gh release view hospitals >/dev/null 2>&1 || gh release create hospitals --latest=false \
+            --title "Hospitals" --notes "$NOTES"
+          gh release edit hospitals --notes "$NOTES"
+          gh release upload hospitals out/hospitals.txt.gz out/hospitals-index.json --clobber

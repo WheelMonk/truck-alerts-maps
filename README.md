@@ -224,6 +224,11 @@ average, and the file names the area each price is for. Built by the **Fuel pric
 (`scripts/build_fuel_prices.py`; checks: `python3 scripts/test_build_fuel_prices.py`). The app uses it for the trip fuel cost
 on the route card.
 
+**Hospitals** (release `hospitals`, `hospitals.txt.gz`): whether each hospital registered with Medicare has emergency services, from
+Medicare's [Hospital General Information](https://data.cms.gov/provider-data/dataset/xubh-q36u) (public domain, no key), with positions
+from the Census Bureau's geocoder. Built by the **Hospitals** workflow every month (checks: `python3 scripts/test_build_hospitals.py`).
+The app's "find a hospital" voice command leaves out the ones known to have no emergency room.
+
 **Superfund sites** (release `superfund`, `superfund-<state>.txt.gz`): the sites on the EPA's National Priorities List (final
 ones, not proposed or cleaned up and deleted), with simplified outlines and how far from the outline's edge the app should say
 something: 1 mile for most, half a mile for sites of 1 to 10 square miles, and a quarter mile for larger ones (military bases,
