@@ -5,6 +5,9 @@ Reads Medicare's Hospital General Information (https://data.cms.gov/provider-dat
 key), which says "Emergency Services: Yes" or "No" for every hospital registered with Medicare, and gets each address's
 position from the Census Bureau's geocoder (public, no key).
 
+Psychiatric and long-term care hospitals count as "no" whatever it says: an app user looking for an emergency room needs a
+general one.
+
 Not every hospital is in it, and new or renamed ones may be missing, so the app only calls a hospital "without an
 emergency room" when one of these is found close by with a name like it.
 
@@ -16,6 +19,7 @@ Output: hospitals.txt.gz (gzipped text), tabs between the columns, and hospitals
 Python standard library only, and curl.
 """
 import argparse
+import collections
 import csv
 import datetime
 import gzip
@@ -29,7 +33,9 @@ CMS = "https://data.cms.gov/provider-data/api/1/datastore/query/xubh-q36u/0"
 GEOCODER = "https://geocoding.geo.census.gov/geocoder/locations/addressbatch"
 PAGE = 1000
 BATCH = 1000
-FIELDS = ("facility_name", "address", "citytown", "state", "zip_code", "emergency_services")
+FIELDS = ("facility_name", "address", "citytown", "state", "zip_code", "hospital_type", "emergency_services")
+# Medicare says "Yes" for many psychiatric hospitals, but that isn't an emergency room for injuries or a heart attack.
+NOT_GENERAL = ("psychiatric", "long-term")
 
 
 def log(*a):
@@ -93,6 +99,8 @@ def text(rows, where, date):
         er = clean(r["emergency_services"]).lower()
         if er not in ("yes", "no"):
             continue  # not stated is not "no"
+        if clean(r["hospital_type"]).lower().startswith(NOT_GENERAL):
+            er = "no"
         lat, lon = where.get(i, (None, None))
         lines.append("\t".join([er, clean(r["facility_name"]), clean(r["citytown"]), r["state"],
                                 "" if lat is None else f"{lat:.5f}", "" if lon is None else f"{lon:.5f}"]))
@@ -108,6 +116,8 @@ def main():
     os.makedirs(a.work, exist_ok=True)
 
     rows = hospitals()
+    kinds = collections.Counter((clean(r["hospital_type"]), clean(r["emergency_services"])) for r in rows)
+    log("\n".join(f"{n:5} {kind}: {er or 'not stated'}" for (kind, er), n in kinds.most_common()))
     where = locate(rows, a.work)
     date = datetime.date.today().isoformat()
     body = text(rows, where, date)
