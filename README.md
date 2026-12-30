@@ -4,6 +4,9 @@ Offline map and routing packs, one per US state, for the Truck Alerts Android ap
 The app downloads them itself (Settings → Map states). Each state is a GitHub release
 tagged `pack-<state>` holding `<state>.json` (manifest) plus the map, routing, search and asset files.
 
+The routing and search files are zipped, and the app unpacks them. The map is zoomed out for the state's whole box but
+has streets only for the state and 10 miles around it (`scripts/trim_map.py`; outlines in `state-outlines.txt`, the same as the app's).
+
 `search.sqlite` is the offline destination search (towns, places, addresses, streets), built by
 `scripts/build_search.py`. Try it on the sample: `python3 scripts/build_search.py scripts/testdata/sample.geojsonseq /tmp/s.sqlite`.
 
