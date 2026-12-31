@@ -447,12 +447,12 @@ jobs:
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Map: $NAME" \
             --notes "Offline map and routing for $NAME. The app downloads this by itself (Settings → Map states). Map data © OpenStreetMap contributors (ODbL). Basemap: Protomaps."
           # Data files first, manifest last, so a phone never sees a manifest whose files aren't there yet.
-          for f in out/*; do [ "$f" = "out/$REGION.json" ] || gh release upload "$TAG" "$f" --clobber; done
-          gh release upload "$TAG" "out/$REGION.json" --clobber
+          for f in out/*; do [ "$f" = "out/$REGION.json" ] || scripts/upload.sh "$TAG" "$f"; done
+          scripts/upload.sh "$TAG" "out/$REGION.json"
           # Remove parts left over from an older build that was split differently.
           KEEP=$(jq -r '.files[].parts[]' "out/$REGION.json"; echo "$REGION.json")
           gh release view "$TAG" --json assets -q '.assets[].name' | while read -r a; do
-            echo "$KEEP" | grep -qxF "$a" || gh release delete-asset "$TAG" "$a" -y
+            echo "$KEEP" | grep -qxF "$a" || gh release delete-asset "$TAG" "$a" -y || echo "::warning::$TAG: couldn't delete $a"
           done
 
   # One routing graph for the whole country, cut into a piece per state. Runs after the state builds,
@@ -584,18 +584,23 @@ jobs:
             if [ "$SIZE" -gt "$PART_BYTES" ]; then split -b "$PART_BYTES" -d -a 2 "$F" "$W/out/$BASE.part"; else mv "$F" "$W/out/$BASE"; fi
             rm -f "$F"
             PARTS=$(cd "$W/out" && ls -1 | jq -R . | jq -sc .)
-            for p in "$W"/out/*; do gh release upload "$TAG" "$p" --clobber; done
+            for p in "$W"/out/*; do scripts/upload.sh "$TAG" "$p"; done
             # Then the manifest, so a phone never sees a checksum for a file that isn't there yet. Fetched again
             # just before, in case the weekly camera refresh changed it meanwhile.
-            gh release download "$TAG" -p "$REGION.json" -D "$W/m" --clobber
+            rm -f "$W/m/$REGION.json"
+            for TRY in 1 2 3 4 5 6; do
+              gh release download "$TAG" -p "$REGION.json" -D "$W/m" --clobber && break
+              sleep $((TRY * 15))
+            done
+            [ -f "$W/m/$REGION.json" ] || { echo "::error::$REGION: couldn't read its map pack again"; exit 1; }
             jq --argjson s "$SIZE" --arg h "$SHA" --argjson parts "$PARTS" --arg b "$BUILD" --argjson n "$UNPACKED" \
               '.files = ([.files[] | select(.path | startswith("valhalla_tiles.") | not)] + [{path: "valhalla_tiles.zip", size: $s, sha256: $h, parts: $parts, unzip: true, unpacked: $n}])
                | .bytes = (.files | map(.size) | add) | .routing_build = $b | .valhalla = "3.9.2"' \
               "$W/m/$REGION.json" > "$W/$REGION.json"
-            gh release upload "$TAG" "$W/$REGION.json" --clobber
+            scripts/upload.sh "$TAG" "$W/$REGION.json"
             # Old routing files (this state's own graph, or an older nationwide piece).
             gh release view "$TAG" --json assets -q '.assets[].name' | grep -E "^$REGION-(valhalla-tiles\.|routing-)" | while read -r a; do
-              echo "$PARTS" | jq -e --arg a "$a" 'index($a)' >/dev/null || gh release delete-asset "$TAG" "$a" -y
+              echo "$PARTS" | jq -e --arg a "$a" 'index($a)' >/dev/null || gh release delete-asset "$TAG" "$a" -y || echo "::warning::$TAG: couldn't delete $a"
             done
             rm -rf "$W/out"
           done
