@@ -1,0 +1,49 @@
+name: Sign published files
+
+# Signs what is already published, without changing or rebuilding it (scripts/sign_data.py). Every other workflow signs
+# what it uploads, so this is only for two moments: when signing starts, and when the key is replaced.
+#
+# Pushing a claude/** branch that changes the script runs its tests (no publishing).
+
+on:
+  workflow_dispatch:
+    inputs:
+      all:
+        description: "Replace every signature (after a new key)"
+        type: boolean
+        default: false
+  push:
+    branches: ["main", "claude/**"]
+    paths:
+      - scripts/sign_data.py
+      - scripts/test_sign_data.py
+      - scripts/upload.sh
+      - .github/workflows/sign-published.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sign-published
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Tests
+        run: python3 scripts/test_sign_data.py
+
+      - name: Sign
+        if: github.event_name != 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DATA_SIGNING_KEY: ${{ secrets.DATA_SIGNING_KEY }}
+          ALL: ${{ inputs.all }}
+        run: |
+          if [ "$ALL" = true ]; then python3 scripts/sign_data.py published --all; else python3 scripts/sign_data.py published; fi
