@@ -45,7 +45,7 @@ jobs:
       - name: Merge into the master file
         run: |
           gh release view mmwave-master >/dev/null 2>&1 || gh release create mmwave-master --title "mmWave towers (shared)" \
-            --notes "mmWave towers found by Truck Alerts phones, merged nightly from app reports. The app downloads mmwave-towers.json.gz by itself."
+            --notes "mmWave towers found by Wheel Monk phones, merged nightly from app reports. The app downloads mmwave-towers.json.gz by itself."
           gh release download mmwave-master -p mmwave-state.json -O state.json 2>/dev/null || echo '{}' > state.json
           python3 scripts/mmwave_master.py --state state.json --issues issues.json --out mmwave-towers.json --done done.txt
           gzip -9 -n -k mmwave-towers.json
