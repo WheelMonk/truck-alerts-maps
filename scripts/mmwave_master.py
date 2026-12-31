@@ -146,7 +146,7 @@ def public_document(towers):
     rows = [[round(t["lat"], 4), round(t["lon"], 4), t["plmn"], 0 if t["kind"] == "cell" else 1, len(t["phones"])]
             for t in ordered(towers)]
     return {"format": 2, "updated": datetime.date.today().isoformat(),
-            "note": "mmWave towers found by Truck Alerts phones: [lat, lon, carrier code, 0 cell / 1 5G+ area, phones].",
+            "note": "mmWave towers found by Wheel Monk phones: [lat, lon, carrier code, 0 cell / 1 5G+ area, phones].",
             "towers": rows}
 
 

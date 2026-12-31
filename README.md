@@ -1,6 +1,6 @@
-# Truck Alerts maps
+# Wheel Monk maps
 
-Offline map and routing packs, one per US state, for the Truck Alerts Android app.
+Offline map and routing packs, one per US state, for the Wheel Monk Android app.
 The app downloads them itself (Settings → Map states). Each state is a GitHub release
 tagged `pack-<state>` holding `<state>.json` (manifest) plus the map, routing, search and asset files.
 
