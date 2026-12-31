@@ -261,3 +261,18 @@ the route card and says a heads-up 2 miles before each.
 tiles made from the state's `elevation.zip` by `terrain/build_terrain_tiles.py` (1 to 200 MB a state), which the app
 downloads when 3D is turned on, and MapLibre's unreleased terrain branch compiled for Android (one fixed commit), which
 the app repo keeps a copy of. The state map packs don't have these files.
+
+## Signatures
+
+`scripts/upload.sh` puts a small `FILE.sig` beside every file it publishes that the app checks (`scripts/sign_data.py`). A
+state's map files have none of their own: the state's signed file list holds their checksums. The app refuses a file whose
+signature doesn't fit, and keeps the one it has. Always publish with `scripts/upload.sh`, in a step that has the
+`DATA_SIGNING_KEY` secret, or the app won't take the file. A file put on a release by hand has no fitting signature either.
+
+- `DATA_SIGNING_KEY` (repository secret): the private key, made on the owner's own computer with `:core:dataKeys` in the app's repository.
+- `scripts/data-public-keys.txt`: the public keys that the app knows, one on each line. Once it's there, a workflow stops
+  when the key is missing or is another one.
+- **Sign published files** workflow: signs what is already published, without changing it. Run it once when signing starts,
+  and with "Replace every signature" after a new key.
+- `app-status.json` and `incident-feeds.json` go to the `app-files` release by the **App messages and call lists** workflow
+  when they change on main.

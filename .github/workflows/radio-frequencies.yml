@@ -44,6 +44,8 @@ jobs:
         run: python3 scripts/build_frequencies.py --download --work work --states "$WANT" --out freqs
 
       - name: Add them to the published map packs
+        env:
+          DATA_SIGNING_KEY: ${{ secrets.DATA_SIGNING_KEY }}
         run: |
           for f in freqs/*.json.gz; do
             REGION=$(basename "$f" .json.gz); TAG="pack-$REGION"; ASSET="$REGION-radio-frequencies.json.gz"
@@ -56,12 +58,12 @@ jobs:
               echo "$REGION: unchanged"; continue
             fi
             cp "$f" "/tmp/$ASSET"
-            gh release upload "$TAG" "/tmp/$ASSET" --clobber
+            scripts/upload.sh "$TAG" "/tmp/$ASSET"
             # Then the manifest, so a phone never sees a checksum for a file that isn't there yet.
             jq --arg p radio_frequencies.json.gz --argjson s "$SIZE" --arg h "$SHA" --arg a "$ASSET" \
               '.files = ([.files[] | select(.path != $p)] + [{path: $p, size: $s, sha256: $h, parts: [$a], unzip: false}])
                | .bytes = (.files | map(.size) | add) | .frequencies_built = (now | todate)' \
               "/tmp/m/$REGION.json" > "/tmp/$REGION.json"
-            gh release upload "$TAG" "/tmp/$REGION.json" --clobber
+            scripts/upload.sh "$TAG" "/tmp/$REGION.json"
             echo "$REGION: $(gzip -dc "$f" | jq '.sites | length') transmitter sites published"
           done

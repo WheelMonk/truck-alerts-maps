@@ -1,0 +1,45 @@
+name: App messages and call lists
+
+# Puts app-status.json (messages to installed copies) and incident-feeds.json (911 call lists) in release "app-files",
+# signed, where the app downloads them. Copies from before 2027 still read both straight from the main branch.
+#
+# Runs when either file changes on main. Doesn't touch the map pack manifests, so it has its own queue.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["main"]
+    paths:
+      - app-status.json
+      - incident-feeds.json
+      - .github/workflows/app-files.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-files
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Check
+        run: jq -e '.format == 1' app-status.json && jq -e '.format == 1' incident-feeds.json
+
+      - name: Publish
+        env:
+          DATA_SIGNING_KEY: ${{ secrets.DATA_SIGNING_KEY }}
+        run: |
+          gh release view app-files >/dev/null 2>&1 || gh release create app-files --latest=false \
+            --title "App messages and call lists" \
+            --notes "Messages to installed copies and the list of public 911 call lists. The app downloads both by itself."
+          scripts/upload.sh app-files app-status.json incident-feeds.json

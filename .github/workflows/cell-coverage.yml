@@ -111,6 +111,8 @@ jobs:
 
       - name: Add it to the published map pack
         if: ${{ inputs.dry_run != true }}
+        env:
+          DATA_SIGNING_KEY: ${{ secrets.DATA_SIGNING_KEY }}
         run: |
           f=work/cell_coverage.bin; TAG="pack-$REGION"; ASSET="$REGION-cell-coverage.bin"
           mkdir -p /tmp/m
@@ -122,12 +124,12 @@ jobs:
             echo "$REGION: unchanged"; exit 0
           fi
           cp "$f" "/tmp/$ASSET"
-          gh release upload "$TAG" "/tmp/$ASSET" --clobber
+          scripts/upload.sh "$TAG" "/tmp/$ASSET"
           # Then the manifest, so a phone never sees a checksum for a file that isn't there yet.
           AS_OF=$(jq -r .as_of listing.json)
           jq --arg p cell_coverage.bin --argjson s "$SIZE" --arg h "$SHA" --arg a "$ASSET" --arg d "$AS_OF" \
             '.files = ([.files[] | select(.path != $p)] + [{path: $p, size: $s, sha256: $h, parts: [$a], unzip: false}])
              | .bytes = (.files | map(.size) | add) | .coverage_as_of = $d' \
             "/tmp/m/$REGION.json" > "/tmp/$REGION.json"
-          gh release upload "$TAG" "/tmp/$REGION.json" --clobber
+          scripts/upload.sh "$TAG" "/tmp/$REGION.json"
           echo "$REGION: coverage as of $AS_OF published ($SIZE bytes)"

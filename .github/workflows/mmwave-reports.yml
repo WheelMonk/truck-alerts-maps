@@ -43,6 +43,8 @@ jobs:
           echo "$(jq length issues.json) open reports"
 
       - name: Merge into the master file
+        env:
+          DATA_SIGNING_KEY: ${{ secrets.DATA_SIGNING_KEY }}
         run: |
           gh release view mmwave-master >/dev/null 2>&1 || gh release create mmwave-master --title "mmWave towers (shared)" \
             --notes "mmWave towers found by Wheel Monk phones, merged nightly from app reports. The app downloads mmwave-towers.json.gz by itself."
@@ -51,8 +53,8 @@ jobs:
           gzip -9 -n -k mmwave-towers.json
           # State first, then the phone file, so a failed run never leaves a phone file the state doesn't know.
           cp state.json mmwave-state.json
-          gh release upload mmwave-master mmwave-state.json --clobber
-          gh release upload mmwave-master mmwave-towers.json.gz --clobber
+          scripts/upload.sh mmwave-master mmwave-state.json
+          scripts/upload.sh mmwave-master mmwave-towers.json.gz
           echo "$(jq '.towers | length' mmwave-towers.json) towers, $(stat -c %s mmwave-towers.json.gz) bytes gzipped"
 
       - name: Close handled reports
