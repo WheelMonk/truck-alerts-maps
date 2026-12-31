@@ -235,6 +235,11 @@ Medicare's [Hospital General Information](https://data.cms.gov/provider-data/dat
 from the Census Bureau's geocoder. Built by the **Hospitals** workflow every month (checks: `python3 scripts/test_build_hospitals.py`).
 The app's "find a hospital" voice command leaves out the ones known to have no emergency room.
 
+**Deer areas** (release `deer-areas`, `deer-<state>.txt.gz`): stretches of road where deer and other animals are hit at least
+twice as often as the state's average, both per mile of road and per mile driven. Virginia so far, from VDOT's public crash
+records (2017 on) and FHWA's traffic counts; `scripts/build_deer.py` says how, and its `--check 2023` tests the choice against
+later crashes. Built every three months by the **Deer areas** workflow. A new state needs an entry in `SOURCES`.
+
 **Superfund sites** (release `superfund`, `superfund-<state>.txt.gz`): the sites on the EPA's National Priorities List (final
 ones, not proposed or cleaned up and deleted), with simplified outlines and how far from the outline's edge the app should say
 something: 1 mile for most, half a mile for sites of 1 to 10 square miles, and a quarter mile for larger ones (military bases,

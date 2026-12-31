@@ -1,0 +1,60 @@
+name: Deer areas
+
+# The stretches of road where deer and other animals are hit most, for the app's map and its heads-up around dawn, dusk and
+# night. scripts/build_deer.py reads a state's own crash records and FHWA's traffic counts and puts these in release "deer-areas":
+#   deer-<state>.txt.gz   road names and lines, one small file per state (Virginia so far; SOURCES in the script lists them)
+# Phones download the files of the states they have maps for, about once a month.
+# Doesn't touch the map pack manifests, so it has its own queue. Runs every three months on its own.
+#
+# Pushing a claude/** branch that changes the script or this file runs a test build (no publishing).
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 9 5 */3 *"
+  push:
+    branches: ["main", "claude/**"]
+    paths:
+      - scripts/build_deer.py
+      - scripts/test_build_deer.py
+      - .github/workflows/deer-areas.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deer-areas-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Build
+        run: |
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install --quiet numpy==2.3.5 shapely==2.2.0
+          /tmp/venv/bin/python scripts/test_build_deer.py
+          /tmp/venv/bin/python scripts/build_deer.py --out out --work work
+
+      - name: Publish
+        if: github.ref == 'refs/heads/main'
+        env:
+          DATA_SIGNING_KEY: ${{ secrets.DATA_SIGNING_KEY }}
+          NOTES: >-
+            Stretches of road where the police wrote up at least twice the state's average of crashes with deer and other animals, both
+            per mile of road and per mile driven. From Virginia DOT crash records and FHWA traffic counts. Most deer that are hit are
+            never reported, so a road that isn't listed isn't safe.
+            The app downloads its states' files by itself.
+        run: |
+          gh release view deer-areas >/dev/null 2>&1 || gh release create deer-areas --latest=false \
+            --title "Deer areas" --notes "$NOTES"
+          gh release edit deer-areas --notes "$NOTES"
+          scripts/upload.sh deer-areas out/*.txt.gz
