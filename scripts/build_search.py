@@ -212,6 +212,9 @@ def build(src, dst):
                 label = POI_LABELS.get((k, v)) or (None if k == "highway" else (tidy(v), 1.0))
                 if label:
                     break
+        # The app's "find a hospital" looks for the kind "Hospital" only.
+        if label and label[0] == "Hospital" and tags.get("emergency") == "no":
+            label = ("Hospital without emergency room", 4)
         town = None
         # Many rest areas have no name in OSM; the app's rest area prompts still need them.
         unnamed_stop = bool(label) and label[0] in ("Rest area", "Travel plaza") and not (name or tags.get("brand"))
