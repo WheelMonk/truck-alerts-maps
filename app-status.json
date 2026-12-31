@@ -1,0 +1,7 @@
+{
+  "format": 1,
+  "note": "Messages to installed copies of the app, read at most twice a day. minBuild: copies with a lower build number (the last part of the version in Settings) are asked once a day to update; 0 = nobody. updateText: why, or empty for the usual wording. notices: each needs id, title (80 characters) and text (600), and shows once per id until the day in until (YYYY-MM-DD). Optional limits: fromBuild, toBuild, stores (play, direct). Example: {\"id\": \"2027-04-floods\", \"title\": \"Flood alerts are down\", \"text\": \"The river service changed its files. Back in a few days.\", \"until\": \"2027-04-30\"}. Never mention unlock keys or other ways to pay in a notice that Google Play copies get.",
+  "minBuild": {"play": 0, "direct": 0},
+  "updateText": "",
+  "notices": []
+}
