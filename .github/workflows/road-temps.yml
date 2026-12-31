@@ -1,0 +1,52 @@
+name: Road temperatures
+
+# Measured road temperatures for the app's icy bridge alerts. Twice an hour this reads the pavement
+# sensors of about 30 states' road departments in one request to the Iowa Environmental Mesonet (free,
+# no key, commercial use allowed) and puts one small file in release "road-temps-live":
+#   road-temps.json.gz   see scripts/build_road_temps.py for the format
+# It rests from May through September, when bridges hardly ever ice.
+#
+# Pushing a claude/** branch that changes the script or this file runs a test build (no publishing).
+# Note: GitHub pauses scheduled workflows in a public repo after 60 days with no commits.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "11,41 * * 1-4,10-12 *"
+  push:
+    branches: ["claude/**"]
+    paths:
+      - scripts/build_road_temps.py
+      - scripts/test_build_road_temps.py
+      - .github/workflows/road-temps.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: road-temps
+  cancel-in-progress: false
+
+jobs:
+  build:
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - run: python3 scripts/test_build_road_temps.py
+
+      - name: Build
+        run: python3 scripts/build_road_temps.py --out out
+
+      - name: Publish
+        if: github.event_name != 'push'
+        run: |
+          gh release view road-temps-live >/dev/null 2>&1 || gh release create road-temps-live --latest=false \
+            --title "Road temperatures (live)" \
+            --notes "Measured road temperatures from state road departments' sensors, via the Iowa Environmental Mesonet. The app downloads road-temps.json.gz by itself."
+          gh release upload road-temps-live out/road-temps.json.gz --clobber

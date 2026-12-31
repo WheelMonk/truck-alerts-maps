@@ -143,6 +143,12 @@ feed (TMDD XML; token in `WZDX_FEED_URLS` as `"vdot-incidents"`, else the `vdot`
 road closures from its road closures feed with `"vdot-closures"`;
 `scripts/roadwork_vdot.py`). Try it: `python3 scripts/build_roadwork.py --out /tmp/rw --geojson scripts/testdata/wzdx-sample.geojson --events511 utah=scripts/testdata/511-sample-v2.json`.
 
+The Road temperatures workflow reads the pavement sensors of about 30 states' road departments twice an hour from October
+through April, in one request to the [Iowa Environmental Mesonet](https://mesonet.agron.iastate.edu/api/) (free for any lawful
+purpose, commercial included, no key), and writes `road-temps.json.gz` to the `road-temps-live` release for the app's icy
+bridge alerts (`scripts/build_road_temps.py`, `.github/workflows/road-temps.yml`). Virginia, West Virginia, North Carolina,
+Tennessee, Kentucky, New Jersey, Wisconsin and Texas, among others, have no road temperatures there.
+
 `valhalla_tiles.tar` is the offline routing graph. When every state is built, the workflow builds one
 graph for the whole country and cuts it into a piece per state (`scripts/cut_routing.py`), so the
 pieces fit together: the app joins the states it has downloaded and gives directions across state lines.
