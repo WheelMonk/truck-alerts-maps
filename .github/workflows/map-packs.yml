@@ -442,6 +442,8 @@ jobs:
 
       - name: Publish release
         if: github.event_name != 'push'
+        env:
+          DATA_SIGNING_KEY: ${{ secrets.DATA_SIGNING_KEY }}
         run: |
           TAG="pack-$REGION"
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Map: $NAME" \
@@ -450,7 +452,7 @@ jobs:
           for f in out/*; do [ "$f" = "out/$REGION.json" ] || scripts/upload.sh "$TAG" "$f"; done
           scripts/upload.sh "$TAG" "out/$REGION.json"
           # Remove parts left over from an older build that was split differently.
-          KEEP=$(jq -r '.files[].parts[]' "out/$REGION.json"; echo "$REGION.json")
+          KEEP=$(jq -r '.files[].parts[]' "out/$REGION.json"; echo "$REGION.json"; echo "$REGION.json.sig")
           gh release view "$TAG" --json assets -q '.assets[].name' | while read -r a; do
             echo "$KEEP" | grep -qxF "$a" || gh release delete-asset "$TAG" "$a" -y || echo "::warning::$TAG: couldn't delete $a"
           done
@@ -557,6 +559,8 @@ jobs:
             || { cat "$W/route.out"; exit 1; }
 
       - name: Publish each state's piece
+        env:
+          DATA_SIGNING_KEY: ${{ secrets.DATA_SIGNING_KEY }}
         run: |
           for REGION in $(echo "$STATES" | jq -r '.state[].slug'); do
             TAG="pack-$REGION"

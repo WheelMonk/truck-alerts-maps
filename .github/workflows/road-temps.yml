@@ -45,8 +45,10 @@ jobs:
 
       - name: Publish
         if: github.event_name != 'push'
+        env:
+          DATA_SIGNING_KEY: ${{ secrets.DATA_SIGNING_KEY }}
         run: |
           gh release view road-temps-live >/dev/null 2>&1 || gh release create road-temps-live --latest=false \
             --title "Road temperatures (live)" \
             --notes "Measured road temperatures from state road departments' sensors, via the Iowa Environmental Mesonet. The app downloads road-temps.json.gz by itself."
-          gh release upload road-temps-live out/road-temps.json.gz --clobber
+          scripts/upload.sh road-temps-live out/road-temps.json.gz

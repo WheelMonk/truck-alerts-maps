@@ -87,13 +87,17 @@ jobs:
 
       # The backup keeps every camera ever seen, so the app can switch to it if the live list is lost.
       - name: Update the backup
+        env:
+          DATA_SIGNING_KEY: ${{ secrets.DATA_SIGNING_KEY }}
         run: |
           B="$REGION-alpr-backup.json"
           gh release download alpr-backup -p "$B" -O /tmp/old-backup.json --clobber 2>/dev/null || rm -f /tmp/old-backup.json
           python3 scripts/camera_backup.py --current work/alpr_cameras.json --old /tmp/old-backup.json --out "/tmp/$B"
-          gh release upload alpr-backup "/tmp/$B" --clobber
+          scripts/upload.sh alpr-backup "/tmp/$B"
 
       - name: Add them to the published map pack
+        env:
+          DATA_SIGNING_KEY: ${{ secrets.DATA_SIGNING_KEY }}
         run: |
           f=work/alpr_cameras.json; TAG="pack-$REGION"; ASSET="$REGION-alpr-cameras.json"
           mkdir -p /tmp/m
@@ -114,11 +118,11 @@ jobs:
           fi
           SIZE=$(stat -c %s "$f"); SHA=$(sha256sum "$f" | cut -d' ' -f1)
           cp "$f" "/tmp/$ASSET"
-          gh release upload "$TAG" "/tmp/$ASSET" --clobber
+          scripts/upload.sh "$TAG" "/tmp/$ASSET"
           # Then the manifest, so a phone never sees a checksum for a file that isn't there yet.
           jq --arg p alpr_cameras.json --argjson s "$SIZE" --arg h "$SHA" --arg a "$ASSET" \
             '.files = ([.files[] | select(.path != $p)] + [{path: $p, size: $s, sha256: $h, parts: [$a], unzip: false}])
              | .bytes = (.files | map(.size) | add) | .cameras_built = (now | todate)' \
             "/tmp/m/$REGION.json" > "/tmp/$REGION.json"
-          gh release upload "$TAG" "/tmp/$REGION.json" --clobber
+          scripts/upload.sh "$TAG" "/tmp/$REGION.json"
           echo "$REGION: $(jq '.cameras | length' "$f") cameras published, and $(jq '.surveillance | length' "$f") ordinary ones"

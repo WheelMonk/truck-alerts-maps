@@ -81,6 +81,8 @@ jobs:
           fi
 
       - name: Add it to the published map pack
+        env:
+          DATA_SIGNING_KEY: ${{ secrets.DATA_SIGNING_KEY }}
         run: |
           [ -f work/skip ] && exit 0
           f=work/elevation.zip; TAG="pack-$REGION"; ASSET="$REGION-elevation.zip"
@@ -88,12 +90,12 @@ jobs:
           gh release download "$TAG" -p "$REGION.json" -D /tmp/m
           SIZE=$(stat -c %s "$f"); SHA=$(sha256sum "$f" | cut -d' ' -f1)
           cp "$f" "/tmp/$ASSET"
-          gh release upload "$TAG" "/tmp/$ASSET" --clobber
+          scripts/upload.sh "$TAG" "/tmp/$ASSET"
           # Then the manifest, so a phone never sees a checksum for a file that isn't there yet.
           # unzip false: the app reads tiles straight out of the zip.
           jq --arg p elevation.zip --argjson s "$SIZE" --arg h "$SHA" --arg a "$ASSET" \
             '.files = ([.files[] | select(.path != $p)] + [{path: $p, size: $s, sha256: $h, parts: [$a], unzip: false}])
              | .bytes = (.files | map(.size) | add)' \
             "/tmp/m/$REGION.json" > "/tmp/$REGION.json"
-          gh release upload "$TAG" "/tmp/$REGION.json" --clobber
+          scripts/upload.sh "$TAG" "/tmp/$REGION.json"
           echo "$REGION: elevation published ($((SIZE / 1048576)) MB)"

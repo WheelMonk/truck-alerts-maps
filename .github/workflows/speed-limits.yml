@@ -98,17 +98,19 @@ jobs:
 
       - name: Add it to the published map pack
         if: github.event_name != 'push'
+        env:
+          DATA_SIGNING_KEY: ${{ secrets.DATA_SIGNING_KEY }}
         run: |
           f=work/speed_limits.bin; TAG="pack-$REGION"; ASSET="$REGION-speed-limits.bin"
           mkdir -p /tmp/m
           gh release download "$TAG" -p "$REGION.json" -D /tmp/m
           SIZE=$(stat -c %s "$f"); SHA=$(sha256sum "$f" | cut -d' ' -f1)
           cp "$f" "/tmp/$ASSET"
-          gh release upload "$TAG" "/tmp/$ASSET" --clobber
+          scripts/upload.sh "$TAG" "/tmp/$ASSET"
           # Then the manifest, so a phone never sees a checksum for a file that isn't there yet.
           jq --arg p speed_limits.bin --argjson s "$SIZE" --arg h "$SHA" --arg a "$ASSET" \
             '.files = ([.files[] | select(.path != $p)] + [{path: $p, size: $s, sha256: $h, parts: [$a], unzip: false}])
              | .bytes = (.files | map(.size) | add) | .speed_limits_built = (now | todate)' \
             "/tmp/m/$REGION.json" > "/tmp/$REGION.json"
-          gh release upload "$TAG" "/tmp/$REGION.json" --clobber
+          scripts/upload.sh "$TAG" "/tmp/$REGION.json"
           echo "$REGION: speed limits published ($SIZE bytes)"

@@ -122,11 +122,13 @@ jobs:
       SLUG: ${{ matrix.state }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - run: |
+      - env:
+          DATA_SIGNING_KEY: ${{ secrets.DATA_SIGNING_KEY }}
+        run: |
           pip install -q numpy pillow pmtiles==3.8.2 shapely
           python3 -m unittest terrain/test_build_terrain_tiles.py
           curl -sfL --retry 5 https://registry.npmjs.org/us-atlas/-/us-atlas-3.0.1.tgz | tar xz package/states-10m.json
           gh release download "pack-$SLUG" -p "$SLUG-elevation.zip"
           python3 terrain/build_terrain_tiles.py --slug "$SLUG" --elevation "$SLUG-elevation.zip" --outlines package/states-10m.json --out "$SLUG-terrain.pmtiles"
           ls -l "$SLUG-terrain.pmtiles"
-          gh release upload "$TAG" "$SLUG-terrain.pmtiles" --clobber
+          scripts/upload.sh "$TAG" "$SLUG-terrain.pmtiles"

@@ -60,6 +60,8 @@ jobs:
 
       - name: Publish
         if: github.event_name != 'push'
+        env:
+          DATA_SIGNING_KEY: ${{ secrets.DATA_SIGNING_KEY }}
         run: |
           gh release view aircraft-watchlist >/dev/null 2>&1 || gh release create aircraft-watchlist --latest=false \
             --title "Aircraft watch list" \
@@ -75,6 +77,6 @@ jobs:
           if [ "$(jq -r .sha256 out/aircraft-index.json)" = "$(jq -r '.sha256 // ""' old/aircraft-index.json 2>/dev/null)" ]; then
             echo "List unchanged"
           else
-            gh release upload aircraft-watchlist out/aircraft-watchlist.json.gz --clobber
+            scripts/upload.sh aircraft-watchlist out/aircraft-watchlist.json.gz
           fi
-          gh release upload aircraft-watchlist out/aircraft-index.json --clobber
+          scripts/upload.sh aircraft-watchlist out/aircraft-index.json

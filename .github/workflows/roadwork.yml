@@ -109,6 +109,8 @@ jobs:
 
       - name: Publish
         if: github.event_name != 'push'
+        env:
+          DATA_SIGNING_KEY: ${{ secrets.DATA_SIGNING_KEY }}
         run: |
           gh release view roadwork-live >/dev/null 2>&1 || gh release create roadwork-live --latest=false \
             --title "Work zones (live)" \
@@ -121,6 +123,6 @@ jobs:
             [ "$new" = "$old" ] || changed+=("$f")
           done
           echo "${#changed[@]} state files changed"
-          if [ "${#changed[@]}" -gt 0 ]; then gh release upload roadwork-live "${changed[@]}" --clobber; fi
-          cp work/registry.json out/roadwork-registry.json 2>/dev/null && gh release upload roadwork-live out/roadwork-registry.json --clobber || true
-          gh release upload roadwork-live out/roadwork-index.json --clobber
+          if [ "${#changed[@]}" -gt 0 ]; then scripts/upload.sh roadwork-live "${changed[@]}"; fi
+          cp work/registry.json out/roadwork-registry.json 2>/dev/null && scripts/upload.sh roadwork-live out/roadwork-registry.json || true
+          scripts/upload.sh roadwork-live out/roadwork-index.json
