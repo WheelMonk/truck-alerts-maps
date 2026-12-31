@@ -96,13 +96,17 @@ def sign_file(tag, path, out):
     print(sig)
 
 
-def gh(*args, data=None):
+def gh(*args):
     for attempt in range(5):
-        r = subprocess.run(["gh", "api", *args], input=data, capture_output=True)
+        r = subprocess.run(["gh", "api", *args], capture_output=True)
         if r.returncode == 0:
             return r.stdout
-        time.sleep(15 * (attempt + 1))
-    raise RuntimeError(r.stderr.decode()[-300:])
+        error = (r.stderr + r.stdout).decode(errors="replace")[-400:]
+        if "already_exists" in error:
+            return b""  # its own workflow signed it in the meantime
+        print(f"try {attempt + 1}: {error}", file=sys.stderr, flush=True)
+        time.sleep(5 * 2 ** attempt)
+    sys.exit(f"::error::GitHub refused {args[0].split('?')[0]}")
 
 
 def sign_published(everything):
@@ -153,8 +157,12 @@ def digest(asset):
 def put_signature(repo, release_id, tag, name, asset, old, key):
     if old:
         gh("-X", "DELETE", f"repos/{repo}/releases/assets/{old['id']}")
-    gh(f"https://uploads.github.com/repos/{repo}/releases/{release_id}/assets?name={name}.sig", "-X", "POST",
-       "-H", "Content-Type: text/plain", "--input", "-", data=sign(tag, name, digest(asset), key).encode())
+    with tempfile.TemporaryDirectory() as d:
+        # From a file, not a pipe: GitHub wants to know the size beforehand.
+        sig = pathlib.Path(d, name + ".sig")
+        sig.write_text(sign(tag, name, digest(asset), key))
+        gh(f"https://uploads.github.com/repos/{repo}/releases/{release_id}/assets?name={sig.name}", "-X", "POST",
+           "-H", "Content-Type: text/plain", "--input", str(sig))
     print(f"{tag}/{name} signed", flush=True)
 
 
