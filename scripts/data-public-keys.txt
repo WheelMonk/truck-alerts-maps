@@ -1,0 +1,3 @@
+# The public keys that the app knows (dataPublicKeys in its gradle.properties). The second is the offline spare.
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEVQOMAeqczSRutAPkvtFkIsi5wiKrtZuDNgmYEYL+ASHf35Uoqt3xmBVQryrQl+t08mYe0bzDX4q3UwbRaLqmuA==
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEZDz3h0YMcTSmUtG8O7452CpmGRkB/2CANPo9tsPMV9jfz+Cp03tTrzVjoUsl8Zuf0rAbuzhv8DEyoONq9EkYcQ==
