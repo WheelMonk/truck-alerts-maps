@@ -587,7 +587,12 @@ jobs:
             for p in "$W"/out/*; do scripts/upload.sh "$TAG" "$p"; done
             # Then the manifest, so a phone never sees a checksum for a file that isn't there yet. Fetched again
             # just before, in case the weekly camera refresh changed it meanwhile.
-            gh release download "$TAG" -p "$REGION.json" -D "$W/m" --clobber
+            rm -f "$W/m/$REGION.json"
+            for TRY in 1 2 3 4 5 6; do
+              gh release download "$TAG" -p "$REGION.json" -D "$W/m" --clobber && break
+              sleep $((TRY * 15))
+            done
+            [ -f "$W/m/$REGION.json" ] || { echo "::error::$REGION: couldn't read its map pack again"; exit 1; }
             jq --argjson s "$SIZE" --arg h "$SHA" --argjson parts "$PARTS" --arg b "$BUILD" --argjson n "$UNPACKED" \
               '.files = ([.files[] | select(.path | startswith("valhalla_tiles.") | not)] + [{path: "valhalla_tiles.zip", size: $s, sha256: $h, parts: $parts, unzip: true, unpacked: $n}])
                | .bytes = (.files | map(.size) | add) | .routing_build = $b | .valhalla = "3.9.2"' \
