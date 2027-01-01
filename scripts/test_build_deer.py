@@ -24,11 +24,16 @@ class Deer(unittest.TestCase):
         # A 40-mile US route, a busy street and a quiet one.
         self.sections = ([section("A", i, 5000, 37.0, "US", 17) for i in range(40)] + [section("B", i, 60000, 37.5) for i in range(20)]
                          + [section("C", i, 50, 37.8) for i in range(20)])
-        self.names = lambda h: [(name, len(idx)) for name, idx in bd.pick("VA", h, self.sections)[0]]
+        self.names = lambda h: [(name, len(idx)) for name, _, idx in bd.pick("VA", h, self.sections)[0]]
 
     def test_lists_the_bad_miles_and_joins_neighbors(self):
         h = hits(20, 10, 37.0, numbers=[17]) + hits(20, 12, 37.0, numbers=[17]) + hits(10, 30, 37.0, numbers=[17])
         self.assertEqual(self.names(h), [("US-17", 4), ("US-17", 2)])
+
+    def test_marks_the_worst(self):
+        spread = [x for i in range(40) for x in hits(4, i, 37.0, numbers=[17])]
+        found = bd.pick("VA", spread + hits(50, 5, 37.0, numbers=[17]) + hits(16, 21, 37.0, numbers=[17]), self.sections)[0]
+        self.assertEqual([w for _, w, _ in found], [True, False])
 
     def test_busy_or_quiet_alone_is_not_enough(self):
         spread = [x for i in range(40) for x in hits(3, i, 37.0, numbers=[17])]
@@ -47,8 +52,8 @@ class Deer(unittest.TestCase):
         found, _ = bd.pick("VA", hits(30, 10, 37.0, numbers=[17]), self.sections)
         lines = bd.text(found, self.sections, "2026-12-31", (2017, 2026)).split("\n")
         self.assertEqual((lines[0], lines[-2:], len(lines)), ("deer 1 2026-12-31 2017-2026 1", ["end", ""], 4))
-        name, line = lines[1].split("\t")
-        self.assertEqual((name, ";" in line, len(line) > 5), ("US-17", False, True))
+        name, worst, line = lines[1].split("\t")
+        self.assertEqual((name, worst, ";" in line, len(line) > 5), ("US-17", "worst", False, True))
 
 
 if __name__ == "__main__":

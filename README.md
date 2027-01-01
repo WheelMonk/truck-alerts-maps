@@ -238,7 +238,7 @@ The app's "find a hospital" voice command leaves out the ones known to have no e
 **Deer areas** (release `deer-areas`, `deer-<state>.txt.gz`): stretches of road where deer and other animals are hit at least
 twice as often as the state's average, both per mile of road and per mile driven. Virginia so far, from VDOT's public crash
 records (2017 on) and FHWA's traffic counts; `scripts/build_deer.py` says how, and its `--check 2023` tests the choice against
-later crashes. Built every three months by the **Deer areas** workflow. A new state needs an entry in `SOURCES`.
+later crashes. The worst ones are marked, for months with few deer crashes. Built every three months by the **Deer areas** workflow. A new state needs an entry in `SOURCES`.
 
 **Superfund sites** (release `superfund`, `superfund-<state>.txt.gz`): the sites on the EPA's National Priorities List (final
 ones, not proposed or cleaned up and deleted), with simplified outlines and how far from the outline's edge the app should say
