@@ -1,0 +1,48 @@
+name: App version
+
+# Puts the app's newest build numbers in app-version.json in release "app-files", signed. The app's "Check for an update"
+# button compares its own number with it. The app's code is private, so a phone can't look there.
+#
+# channel: main = the newest code, sent by the app repository after every merge; direct = the public download; play = Google
+# Play. Run it by hand for direct and play, once that version can really be downloaded.
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: "Where this build can be had"
+        type: choice
+        options: [main, direct, play]
+        required: true
+      build:
+        description: "Build number, the last part of the version (0.2.900 is 900)"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-version
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Put the number in
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          BUILD: ${{ inputs.build }}
+        run: scripts/app_version.sh "$CHANNEL" "$BUILD"
+
+      - name: Publish
+        env:
+          DATA_SIGNING_KEY: ${{ secrets.DATA_SIGNING_KEY }}
+        run: scripts/upload.sh app-files app-version.json
