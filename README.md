@@ -236,9 +236,23 @@ from the Census Bureau's geocoder. Built by the **Hospitals** workflow every mon
 The app's "find a hospital" voice command leaves out the ones known to have no emergency room.
 
 **Deer areas** (release `deer-areas`, `deer-<state>.txt.gz`): stretches of road where deer and other animals are hit at least
-twice as often as the state's average, both per mile of road and per mile driven. Virginia so far, from VDOT's public crash
-records (2017 on) and FHWA's traffic counts; `scripts/build_deer.py` says how, and its `--check 2023` tests the choice against
-later crashes. The worst ones are marked, for months with few deer crashes. Built every three months by the **Deer areas** workflow. A new state needs an entry in `SOURCES`.
+twice as often as the state's average, both per mile of road and per mile driven. `scripts/build_deer.py` says how, and its
+`--check 2018` tests the choice against later crashes. The worst ones are marked, for months with few deer crashes, and each file
+says which months are its state's peak and quiet ones. Built every three months by the **Deer areas** workflow. The 19 states
+whose records have exact spots, with FHWA's traffic counts:
+
+| States | Source | Years |
+|---|---|---|
+| AK, CT, FL, GA, ID, IA, KS, MD, MA, SC, TX, WY | [crashes with deer in 23 states](https://doi.org/10.6084/m9.figshare.21112903), collected for a study; never updated | up to 10, ending 2017 to 2021 |
+| CO | animals found dead on state highways, Colorado DOT | 2014-2023 |
+| MN | crashes with deer, MnDOT, collected by the University of Minnesota | 2013-2022 |
+| OR | animals hit on state highways, Oregon DOT | 2015-2019 |
+| PA | PennDOT crash records, a new year every summer | 10 newest |
+| TN | deer crash map, Department of Safety, kept up to date | 2022 on |
+| VA | VDOT crash records, kept up to date | 2017 on |
+| WA | deer and elk found dead or in crashes, by the mile of state highway, WSDOT | 2019-2023 |
+
+No license text was found for any of these state records or the study (checked 2026-12-31). A new state needs an entry in `SOURCES`.
 
 **Superfund sites** (release `superfund`, `superfund-<state>.txt.gz`): the sites on the EPA's National Priorities List (final
 ones, not proposed or cleaned up and deleted), with simplified outlines and how far from the outline's edge the app should say

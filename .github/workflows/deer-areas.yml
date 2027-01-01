@@ -2,7 +2,7 @@ name: Deer areas
 
 # The stretches of road where deer and other animals are hit most, for the app's map and its heads-up around dawn, dusk and
 # night. scripts/build_deer.py reads a state's own crash records and FHWA's traffic counts and puts these in release "deer-areas":
-#   deer-<state>.txt.gz   road names and lines, one small file per state (Virginia so far; SOURCES in the script lists them)
+#   deer-<state>.txt.gz   road names and lines, one small file per state (19 so far; SOURCES in the script lists them)
 # Phones download the files of the states they have maps for, about once a month.
 # Doesn't touch the map pack manifests, so it has its own queue. Runs every three months on its own.
 #
@@ -16,6 +16,7 @@ on:
     branches: ["main", "claude/**"]
     paths:
       - scripts/build_deer.py
+      - scripts/build_hotspots.py
       - scripts/test_build_deer.py
       - .github/workflows/deer-areas.yml
 
@@ -49,8 +50,9 @@ jobs:
         env:
           DATA_SIGNING_KEY: ${{ secrets.DATA_SIGNING_KEY }}
           NOTES: >-
-            Stretches of road where the police wrote up at least twice the state's average of crashes with deer and other animals, both
-            per mile of road and per mile driven. From Virginia DOT crash records and FHWA traffic counts. Most deer that are hit are
+            Stretches of road with at least twice the state's average of recorded crashes with deer and other animals, both
+            per mile of road and per mile driven. From the crash and roadkill records of 19 states (the repository's README lists them)
+            and FHWA traffic counts. Most deer that are hit are
             never reported, so a road that isn't listed isn't safe.
             The app downloads its states' files by itself.
         run: |
