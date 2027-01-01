@@ -295,3 +295,6 @@ signature doesn't fit, and keeps the one it has. Always publish with `scripts/up
   and with "Replace every signature" after a new key.
 - `app-status.json` and `incident-feeds.json` go to the `app-files` release by the **App messages and call lists** workflow
   when they change on main.
+- `app-version.json`, in the same release, holds the app's newest build numbers for its "Check for an update" button. The
+  **App version** workflow makes it: the app repository starts it after every merge (`main`), and it's run by hand once a
+  new version is out on the download page (`direct`) or Google Play (`play`).
