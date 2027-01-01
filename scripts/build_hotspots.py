@@ -52,6 +52,8 @@ STRETCH_MI = 10.0
 STRETCH_EXPECTED = 1.5  # quiet roads get longer stretches, until about this many crashes would be average
 NEAR_M = 60         # a crash this close to a road can belong to it
 NEAR_SAME_M = 200   # ... or this close when the crash record names that route
+ANY_CLASS = 0       # road class of a crash whose record has none (build_deer.py): it belongs to a road within NEAR_ANY_M
+NEAR_ANY_M = 45
 UA = "TruckAlertsMaps/1.0 (crash hotspot builder; github.com/WheelMonk/truck-alerts-maps)"
 
 FARS_URL = "https://static.nhtsa.gov/nhtsa/downloads/FARS/{y}/National/FARS{y}NationalCSV.zip"
@@ -302,7 +304,7 @@ def assign(crashes, sections):
     for c, l, d in zip(ci.tolist(), li.tolist(), dist.tolist()):
         crash, s = crashes[c], sections[owner[l]]
         same = s.number is not None and s.number in crash.numbers
-        if not same and (d > NEAR_M or crash.cls not in range(1, 7)):
+        if not same and (d > (NEAR_ANY_M if crash.cls == ANY_CLASS else NEAR_M) or crash.cls not in range(ANY_CLASS, 7)):
             continue  # a crash on a local street isn't the nearby highway's
         cost = d + (0 if same or not crash.numbers else 60) + (0 if s.cls == crash.cls else 30)
         if cost < best[c][0]:
